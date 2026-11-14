@@ -1,0 +1,14 @@
+# Rule-based trust monitor thresholds (fixed; no learning).
+# Starting guesses. Adam calibrates them on clean nuScenes-mini frames (Week 5).
+camera_health:
+  brightness_low: 40.0       # mean grey level (0–255) below this means too dark
+  brightness_high: 215.0     # above this means washed out / glare
+  sharpness_min: 60.0        # variance of the Laplacian; below this means blurry or fogged
+  contrast_min: 25.0         # std of grey level; below this means fog / flat
+  black_frame_max: 5.0       # mean below this means the camera is dead or dropped
+scene_trust:
+  # Scene trust = w_cam * mean(camera health) + w_det * detection consistency
+  w_camera: 0.6
+  w_detection: 0.4
+  consistency_window: 5      # frames used to measure detection-count stability
+  untrusted_below: 0.5       # scene_trust below this is flagged UNTRUSTED

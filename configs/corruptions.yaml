@@ -1,0 +1,15 @@
+# Natural corruptions applied by the fault injector (nuScenes-C style).
+# Severity runs from 1 (mild) to 5 (severe). Each list gives the parameter for severities 1–5.
+fog:
+  strength: [0.15, 0.30, 0.45, 0.60, 0.75]   # blend weight toward a grey haze
+dark:
+  gamma: [1.5, 2.0, 2.5, 3.0, 3.5]           # >1 darkens
+  gain: [0.8, 0.65, 0.5, 0.35, 0.25]
+glare:
+  radius_frac: [0.10, 0.15, 0.20, 0.28, 0.35] # glare disc radius as a fraction of image width
+  intensity: [0.4, 0.55, 0.7, 0.85, 1.0]
+blur:
+  kernel: [3, 7, 11, 15, 21]                 # Gaussian kernel size (odd)
+drop:
+  # Cameras blacked out entirely. Severity is ignored; choose which ones with the `drop_cameras` parameter.
+  default_cameras: [CAM_FRONT]
