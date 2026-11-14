@@ -1,0 +1,35 @@
+# Data, checkpoints, upstream code (large / licensed, never commit)
+data/
+checkpoints/
+third_party/
+*.pth
+*.pt
+*.onnx
+*.engine
+*.db3
+*.mcap
+rosbags/
+
+# Results: commit plots/tables, not raw dumps
+results/**/*.pkl
+results/**/*.npz
+results/**/raw/
+
+# ROS 2 build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
