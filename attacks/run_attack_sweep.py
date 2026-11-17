@@ -81,7 +81,12 @@ def build(modality: str, args):
 
 
 def zero_lidar(model):
-    """Replace the LiDAR BEV feature map with zeros so only the camera branch contributes."""
+    """Remove every LiDAR contribution so only the camera branch drives the detections.
+
+    Two paths carry LiDAR in BEVFusion: (1) the LiDAR BEV feature map, which we replace with
+    zeros, and (2) the camera branch's depth transform, which projects LiDAR points into the
+    images as a depth prior. We hand the camera branch empty point clouds to cut path (2).
+    """
     def hook(_mod, _inp, out):
         if isinstance(out, torch.Tensor):
             return torch.zeros_like(out)
@@ -90,24 +95,30 @@ def zero_lidar(model):
         return out
     model.pts_middle_encoder.register_forward_hook(hook)
 
+    orig_img_feat = model.extract_img_feat
+
+    def img_feat_without_points(x, points, *a, **k):
+        return orig_img_feat(x, [p[:0] for p in points], *a, **k)
+    model.extract_img_feat = img_feat_without_points
+
 
 def build_loader(cfg, args):
     from mmengine.dataset import pseudo_collate
     from mmdet3d.registry import DATASETS
 
-    ds_cfg = cfg.test_dataloader.dataset.copy()
-    full = DATASETS.build(ds_cfg)
+    # Build the FULL val set and select frames with torch Subset, not mmengine's `indices`:
+    # with `indices`, each frame's sample_idx becomes its position in the subset, and the nuScenes
+    # metric then looks up the wrong sample token. Subset keeps the original index.
+    full = DATASETS.build(cfg.test_dataloader.dataset)
     n = len(full)
     if args.max_frames and args.max_frames < n:
         idx = np.linspace(0, n - 1, args.max_frames).round().astype(int).tolist()
-        ds_cfg["indices"] = idx
-        ds = DATASETS.build(ds_cfg)
     else:
-        ds = full
-    tokens = [ds.get_data_info(i)["token"] for i in range(len(ds))]
-    loader = torch.utils.data.DataLoader(ds, batch_size=1, shuffle=False, num_workers=args.workers,
-                                         collate_fn=pseudo_collate)
-    return ds, loader, tokens
+        idx = list(range(n))
+    tokens = [full.get_data_info(i)["token"] for i in idx]
+    loader = torch.utils.data.DataLoader(torch.utils.data.Subset(full, idx), batch_size=1, shuffle=False,
+                                         num_workers=args.workers, collate_fn=pseudo_collate)
+    return full, loader, tokens
 
 
 # ----------------------------------------------------------------------------- pixel space <-> model space
@@ -149,13 +160,13 @@ def head_scores(model, inputs, metas):
 
 # ----------------------------------------------------------------------------- one (modality, attack, eps) run
 
-def run_split(model, cfg, loader, tokens, attack, eps, args):
+def run_split(model, cfg, full_ds, loader, tokens, attack, eps, args):
     """Attack every frame, predict on the result, return (metrics, per-frame records)."""
     from mmengine.evaluator import Evaluator
     from mmdet3d.registry import METRICS
 
     metric = METRICS.build(cfg.test_evaluator)
-    metric.dataset_meta = loader.dataset.metainfo
+    metric.dataset_meta = full_ds.metainfo
     evaluator = Evaluator(metric)
     frames = []
     eps01 = eps / 255.0
@@ -242,6 +253,8 @@ class subset_gt:
 
 def main():
     args = parse_args()
+    torch.manual_seed(0)                     # PGD's random start: same perturbations on every rerun
+    np.random.seed(0)
     out_dir = Path(args.out)
     (out_dir / "frames").mkdir(parents=True, exist_ok=True)
     out_csv = out_dir / f"{args.attack}_sweep.csv"
@@ -251,11 +264,11 @@ def main():
         w.writeheader()
         for modality in args.modality:
             cfg, model = build(modality, args)
-            _, loader, tokens = build_loader(cfg, args)
+            full_ds, loader, tokens = build_loader(cfg, args)
             eps_list = [0.0] if modality == "lidar" else args.eps
             for eps in eps_list:
                 print(f"[{modality}] {args.attack} eps={eps}", flush=True)
-                m, frames = run_split(model, cfg, loader, tokens, args.attack, eps, args)
+                m, frames = run_split(model, cfg, full_ds, loader, tokens, args.attack, eps, args)
                 with open(out_dir / "frames" / f"{modality}_{args.attack}_eps{eps:g}.pkl", "wb") as pf:
                     pickle.dump([dict(fr, model=modality) for fr in frames], pf)
                 rows = [eps] if modality != "lidar" else args.eps   # lidar: same clean number for every eps
