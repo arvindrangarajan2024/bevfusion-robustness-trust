@@ -44,7 +44,49 @@ Not committed (see `.gitignore`): `data/` (nuScenes), `checkpoints/`, `third_par
 | Adversarial attacks across modalities | Kathleen | `attacks/` |
 | Latency/resource profiling, integration | Everyone | `eval/profile_latency.py` |
 
-## Setup
+## Running the experiments on HPC3 (main route)
+
+All accuracy, robustness and profiling numbers come from **mmdetection3d v1.4's BEVFusion port on SJSU HPC3**.
+Every script reuses the same model build (`attacks/run_attack_sweep.py` → `eval/hpc_common.py`).
+
+```bash
+cd /data/cmpe249-fa26/students/$USER/mmdetection3d      # mmdet3d v1.4.0 checkout with data/nuscenes
+export PYTHONPATH=$PWD:$PYTHONPATH
+REPO=/path/to/bevfusion-robustness-trust
+CKPT=/data/cmpe249-fa26/students/$USER/ckpt
+OUT=/data/cmpe249-fa26/students/$USER/results
+
+# 1. Day/night + clear/rain scene splits
+python $REPO/eval/split_scenes.py --dataroot data/nuscenes --version v1.0-trainval --out $REPO/results/splits.json
+
+# 2. Modality comparison under natural corruptions (also logs trust-monitor health per frame)
+python $REPO/eval/evaluate_modalities.py --modality fused camera lidar \
+    --corruption none fog dark glare blur drop --severity 3 \
+    --splits $REPO/results/splits.json --max-frames 300 --ckpt-dir $CKPT --out $OUT/modalities
+
+# 3. Adversarial sweep (Kathleen)
+python $REPO/attacks/run_attack_sweep.py --modality fused camera lidar --attack pgd --eps 0 1 2 4 8 \
+    --ckpt-dir $CKPT --max-frames 300 --out $OUT/attacks
+
+# 4. Latency / memory / power
+python $REPO/eval/profile_latency.py --modality camera lidar fused --frames 200 --warmup 20 \
+    --ckpt-dir $CKPT --tag hpc3 --out $OUT/profiling
+
+# 5. Figures
+python $REPO/eval/plot_results.py --attacks $OUT/attacks/pgd_sweep.csv \
+    --modalities $OUT/modalities/summary.csv --profiling $OUT/profiling/*.csv --out $REPO/results/figures
+```
+
+Commit the CSVs and figures to `results/`. The per-frame `.pkl` dumps stay on HPC3 (git-ignored).
+
+**Modality caveat for the report:** mmdet3d has no camera-only BEVFusion checkpoint, so "camera" means the
+fused checkpoint with every LiDAR input zeroed. Image corruptions and attacks cannot reach "lidar", so it is
+run clean once and shown as a flat reference.
+
+## ROS 2 live pipeline (optional, for the demo)
+
+The ROS 2 packages below are for the live demo only. They have not been run yet, and
+`bev_perception/model_wrapper.py` still targets the original mit-han-lab code (TODO).
 
 Requirements: Ubuntu 22.04, ROS 2 Humble, a CUDA GPU, Python 3.10.
 
@@ -62,7 +104,7 @@ bash third_party/bevfusion/tools/download_pretrained.sh   # then move the .pth f
 cd ros2_ws && colcon build --symlink-install && source install/setup.bash
 ```
 
-## Running
+### Running the ROS 2 pipeline
 
 ```bash
 # Convert nuScenes-mini to a ROS 2 bag
@@ -82,7 +124,8 @@ pip install -r requirements.txt
 pytest tests/
 ```
 
-These cover the corruption functions and monitor scores. They don't need ROS or a GPU.
+These cover the corruption functions, monitor scores and the HPC3 scripts' NumPy helpers.
+They don't need ROS, mmdet3d or a GPU.
 
 ## Timeline
 
