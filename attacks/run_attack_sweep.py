@@ -1,61 +1,256 @@
-"""Sweep attack strength across modalities and record mAP/NDS.
+"""Sweep attack strength across modalities and record mAP/NDS (mmdetection3d 1.4 BEVFusion, SJSU HPC3).
 
-  python attacks/run_attack_sweep.py --modality camera fused --attack pgd --eps 0 1 2 4 8 \
-      --dataroot data/nuscenes --version v1.0-mini --out results/attacks
+Run from inside an mmdetection3d v1.4.0 checkout (so `projects.BEVFusion` and `data/nuscenes` resolve):
 
-eps is given in 0–255 pixel units and converted to [0, 1] internally.
-Writes results/attacks/<attack>_sweep.csv with columns: modality, attack, eps, mAP, NDS.
-The plotting step lives in eval/plot_results.py.
+  cd /data/cmpe249-fa26/students/$USER/mmdetection3d
+  export PYTHONPATH=$PWD:$PYTHONPATH
+  python /path/to/repo/attacks/run_attack_sweep.py \
+      --modality fused camera lidar --attack pgd --eps 0 1 2 4 8 \
+      --ckpt-dir /data/cmpe249-fa26/students/$USER/ckpt \
+      --max-frames 300 --out /data/cmpe249-fa26/students/$USER/results/attacks
 
-Status: CLI and output format are fixed; the per-frame loop is TODO(Kathleen).
+eps is given in 0-255 pixel units and converted to [0, 1] internally.
+
+Modalities:
+  fused   LiDAR + camera checkpoint, camera images attacked
+  camera  same checkpoint with the LiDAR BEV features zeroed (camera-reliant stand-in;
+          the mmdet3d port has no camera-only checkpoint)
+  lidar   LiDAR-only checkpoint; image attacks cannot touch it, so it is run once
+          clean and reported as a flat reference for every eps
+
+Outputs in --out:
+  <attack>_sweep.csv                      modality, attack, eps, mAP, NDS, n_frames
+  frames/<modality>_<attack>_eps<e>.pkl   per-frame predictions for the trust monitor
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import pickle
+import sys
+import time
 from pathlib import Path
+
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pgd import detection_loss, fgsm, pgd  # noqa: E402
+
+CONFIGS = {
+    "fused": ("projects/BEVFusion/configs/bevfusion_lidar-cam_voxel0075_second_secfpn_8xb4-cyclic-20e_nus-3d.py",
+              "bevfusion_lidar-cam_voxel0075_second_secfpn_8xb4-cyclic-20e_nus-3d-5239b1af.pth"),
+    "lidar": ("projects/BEVFusion/configs/bevfusion_lidar_voxel0075_second_secfpn_8xb4-cyclic-20e_nus-3d.py",
+              "bevfusion_lidar_voxel0075_second_secfpn_8xb4-cyclic-20e_nus-3d-2628f933.pth"),
+}
+CONFIGS["camera"] = CONFIGS["fused"]
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--modality", nargs="+", default=["camera", "fused"], choices=["camera", "lidar", "fused"],
-                   help="lidar only makes sense if you attack points; images-only attacks leave it unchanged")
+    p.add_argument("--modality", nargs="+", default=["fused", "camera", "lidar"], choices=["camera", "lidar", "fused"])
     p.add_argument("--attack", default="pgd", choices=["fgsm", "pgd"])
     p.add_argument("--eps", nargs="+", type=float, default=[0, 1, 2, 4, 8])
     p.add_argument("--steps", type=int, default=10, help="PGD iterations")
-    p.add_argument("--dataroot", default="data/nuscenes")
-    p.add_argument("--version", default="v1.0-mini")
-    p.add_argument("--max-frames", type=int, default=None, help="limit frames for quick runs")
+    p.add_argument("--ckpt-dir", required=True)
+    p.add_argument("--max-frames", type=int, default=300, help="evenly spaced val frames; 0 = full val")
+    p.add_argument("--workers", type=int, default=4)
     p.add_argument("--out", default="results/attacks")
     return p.parse_args()
 
 
-def evaluate(modality: str, attack: str, eps: float, args) -> dict:
-    """Run the attacked model over the split and return {'mAP': ..., 'NDS': ...}.
+# ----------------------------------------------------------------------------- model / data
 
-    TODO(Kathleen):
-      1. model = BEVFusionModel(modality)            (ros2_ws/src/bev_perception/bev_perception/model_wrapper.py)
-      2. for each sample: batch = model.preprocess(frame); build loss_fn from the head's pre-NMS scores
-      3. adv = fgsm(...) or pgd(...) on batch['img'] with eps/255
-      4. collect model outputs on adv, convert to nuScenes submission format
-      5. score with nuscenes.eval.detection.evaluate.DetectionEval (see eval/evaluate_modalities.py)
-    """
-    raise NotImplementedError
+def build(modality: str, args):
+    from mmengine.config import Config
+    from mmengine.registry import init_default_scope
+    from mmengine.runner import load_checkpoint
+    from mmdet3d.registry import MODELS
 
+    cfg_path, ckpt = CONFIGS[modality]
+    cfg = Config.fromfile(cfg_path)          # also imports projects.BEVFusion via custom_imports
+    init_default_scope("mmdet3d")
+    model = MODELS.build(cfg.model)
+    load_checkpoint(model, str(Path(args.ckpt_dir) / ckpt), map_location="cpu")
+    model.cuda().eval()
+    for prm in model.parameters():           # weights are never changed or differentiated
+        prm.requires_grad_(False)
+    if modality == "camera":
+        zero_lidar(model)
+    return cfg, model
+
+
+def zero_lidar(model):
+    """Replace the LiDAR BEV feature map with zeros so only the camera branch contributes."""
+    def hook(_mod, _inp, out):
+        if isinstance(out, torch.Tensor):
+            return torch.zeros_like(out)
+        if isinstance(out, (tuple, list)):
+            return type(out)(torch.zeros_like(o) if isinstance(o, torch.Tensor) else o for o in out)
+        return out
+    model.pts_middle_encoder.register_forward_hook(hook)
+
+
+def build_loader(cfg, args):
+    from mmengine.dataset import pseudo_collate
+    from mmdet3d.registry import DATASETS
+
+    ds_cfg = cfg.test_dataloader.dataset.copy()
+    full = DATASETS.build(ds_cfg)
+    n = len(full)
+    if args.max_frames and args.max_frames < n:
+        idx = np.linspace(0, n - 1, args.max_frames).round().astype(int).tolist()
+        ds_cfg["indices"] = idx
+        ds = DATASETS.build(ds_cfg)
+    else:
+        ds = full
+    tokens = [ds.get_data_info(i)["token"] for i in range(len(ds))]
+    loader = torch.utils.data.DataLoader(ds, batch_size=1, shuffle=False, num_workers=args.workers,
+                                         collate_fn=pseudo_collate)
+    return ds, loader, tokens
+
+
+# ----------------------------------------------------------------------------- pixel space <-> model space
+
+def to_pixels(model, imgs):
+    """Model-input images -> [0, 1]. Undoes the data preprocessor's mean/std if it applied them."""
+    dp = model.data_preprocessor
+    if getattr(dp, "_enable_normalize", False):
+        imgs = imgs * dp.std + dp.mean       # buffers shaped (3, 1, 1); broadcast over (B, N, 3, H, W)
+    return (imgs / 255.0).clamp(0, 1)
+
+
+def from_pixels(model, x):
+    dp = model.data_preprocessor
+    imgs = x * 255.0
+    if getattr(dp, "_enable_normalize", False):
+        imgs = (imgs - dp.mean) / dp.std
+    return imgs
+
+
+def _dicts(o):
+    if isinstance(o, dict):
+        yield o
+    elif isinstance(o, (list, tuple)):
+        for i in o:
+            yield from _dicts(i)
+
+
+def head_scores(model, inputs, metas):
+    """Pre-NMS class scores of the TransFusion head, with grad: sigmoid(query cls) * query heatmap score."""
+    feats = model.extract_feat(inputs, metas)
+    preds = model.bbox_head(feats, metas)
+    d = [x for x in _dicts(preds) if "heatmap" in x][-1]   # last decoder layer
+    s = d["heatmap"].sigmoid()
+    if "query_heatmap_score" in d:
+        s = s * d["query_heatmap_score"]
+    return s
+
+
+# ----------------------------------------------------------------------------- one (modality, attack, eps) run
+
+def run_split(model, cfg, loader, tokens, attack, eps, args):
+    """Attack every frame, predict on the result, return (metrics, per-frame records)."""
+    from mmengine.evaluator import Evaluator
+    from mmdet3d.registry import METRICS
+
+    metric = METRICS.build(cfg.test_evaluator)
+    metric.dataset_meta = loader.dataset.metainfo
+    evaluator = Evaluator(metric)
+    frames = []
+    eps01 = eps / 255.0
+
+    for i, batch in enumerate(loader):
+        t0 = time.time()
+        data = model.data_preprocessor(batch, False)
+        inputs, samples = data["inputs"], data["data_samples"]
+        metas = [s.metainfo for s in samples]
+
+        if eps > 0 and "imgs" in inputs:
+            clean = to_pixels(model, inputs["imgs"]).detach()
+            if i == 0:
+                print(f"  pixel range check: min={clean.min().item():.3f} max={clean.max().item():.3f} "
+                      f"shape={tuple(clean.shape)}  (expect ~0..1)", flush=True)
+
+            def loss_fn(x):
+                return detection_loss(head_scores(model, {**inputs, "imgs": from_pixels(model, x)}, metas))
+
+            adv = fgsm(clean, loss_fn, eps01) if attack == "fgsm" else pgd(clean, loss_fn, eps01, steps=args.steps)
+            inputs = {**inputs, "imgs": from_pixels(model, adv)}
+            linf = (adv - clean).abs().max().item() * 255
+        else:
+            linf = 0.0
+
+        with torch.no_grad():
+            out = model(inputs, samples, mode="predict")
+        evaluator.process(data_samples=out, data_batch=batch)
+
+        p = out[0].pred_instances_3d
+        frames.append(dict(sample_token=tokens[i], eps=eps, attack=attack,
+                           boxes_3d=p.bboxes_3d.tensor.cpu().numpy(),
+                           scores=p.scores_3d.cpu().numpy(), labels=p.labels_3d.cpu().numpy(),
+                           linf_norm=linf, runtime_s=time.time() - t0))
+        if i % 25 == 0:
+            print(f"  frame {i}/{len(loader)}  {frames[-1]['runtime_s']:.1f}s  linf={linf:.2f}", flush=True)
+
+    with subset_gt(set(tokens)):
+        res = evaluator.evaluate(len(loader.dataset))
+    m = {"mAP": _pick(res, "mAP"), "NDS": _pick(res, "NDS")}
+    return m, frames
+
+
+def _pick(res, key):
+    hits = [v for k, v in res.items() if k.endswith(key)]
+    return float(hits[0]) if hits else float("nan")
+
+
+class subset_gt:
+    """nuScenes eval asserts predictions cover the whole split; restrict GT to the frames we ran."""
+    def __init__(self, keep):
+        self.keep = keep
+
+    def __enter__(self):
+        import nuscenes.eval.detection.evaluate as nde
+        self.nde, self.orig = nde, nde.load_gt
+        keep = self.keep
+
+        def load_gt_subset(*a, **k):
+            gt = self.orig(*a, **k)
+            gt.boxes = {t: b for t, b in gt.boxes.items() if t in keep}
+            return gt
+        nde.load_gt = load_gt_subset
+
+    def __exit__(self, *exc):
+        self.nde.load_gt = self.orig
+
+
+# ----------------------------------------------------------------------------- main
 
 def main():
     args = parse_args()
     out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "frames").mkdir(parents=True, exist_ok=True)
     out_csv = out_dir / f"{args.attack}_sweep.csv"
+
     with open(out_csv, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["modality", "attack", "eps", "mAP", "NDS"])
+        w = csv.DictWriter(f, fieldnames=["modality", "attack", "eps", "mAP", "NDS", "n_frames"])
         w.writeheader()
         for modality in args.modality:
-            for eps in args.eps:
-                m = evaluate(modality, args.attack, eps, args)
-                w.writerow({"modality": modality, "attack": args.attack, "eps": eps, **m})
-                print(f"{modality:6s} {args.attack} eps={eps:>4}: mAP={m['mAP']:.4f} NDS={m['NDS']:.4f}")
+            cfg, model = build(modality, args)
+            _, loader, tokens = build_loader(cfg, args)
+            eps_list = [0.0] if modality == "lidar" else args.eps
+            for eps in eps_list:
+                print(f"[{modality}] {args.attack} eps={eps}", flush=True)
+                m, frames = run_split(model, cfg, loader, tokens, args.attack, eps, args)
+                with open(out_dir / "frames" / f"{modality}_{args.attack}_eps{eps:g}.pkl", "wb") as pf:
+                    pickle.dump([dict(fr, model=modality) for fr in frames], pf)
+                rows = [eps] if modality != "lidar" else args.eps   # lidar: same clean number for every eps
+                for e in rows:
+                    w.writerow({"modality": modality, "attack": args.attack, "eps": e, **m, "n_frames": len(tokens)})
+                f.flush()
+                print(f"{modality:6s} {args.attack} eps={eps:>4}: mAP={m['mAP']:.4f} NDS={m['NDS']:.4f}", flush=True)
+            del model
+            torch.cuda.empty_cache()
     print(f"wrote {out_csv}")
 
 
