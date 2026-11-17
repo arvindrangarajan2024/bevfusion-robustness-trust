@@ -35,7 +35,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pgd import detection_loss, fgsm, pgd  # noqa: E402
+from fgsm_pgd import detection_loss, fgsm, pgd  # noqa: E402
 
 CONFIGS = {
     "fused": ("projects/BEVFusion/configs/bevfusion_lidar-cam_voxel0075_second_secfpn_8xb4-cyclic-20e_nus-3d.py",
@@ -205,23 +205,37 @@ def _pick(res, key):
 
 
 class subset_gt:
-    """nuScenes eval asserts predictions cover the whole split; restrict GT to the frames we ran."""
-    def __init__(self, keep):
-        self.keep = keep
+    """nuScenes eval asserts predictions cover the whole split; restrict GT to the frames we ran.
+
+    DetectionEval loads predictions first, then GT, so we record the predicted sample tokens
+    and keep only those GT samples. Prints a check that they match the tokens this script ran.
+    """
+    def __init__(self, run_tokens):
+        self.run_tokens = set(run_tokens)
 
     def __enter__(self):
         import nuscenes.eval.detection.evaluate as nde
-        self.nde, self.orig = nde, nde.load_gt
-        keep = self.keep
+        self.nde = nde
+        self.orig_lp, self.orig_lg = nde.load_prediction, nde.load_gt
+        state = {}
+
+        def load_prediction_rec(*a, **k):
+            pred, meta = self.orig_lp(*a, **k)
+            state["pred"] = set(pred.sample_tokens)
+            return pred, meta
 
         def load_gt_subset(*a, **k):
-            gt = self.orig(*a, **k)
+            gt = self.orig_lg(*a, **k)
+            keep = state.get("pred", self.run_tokens)
             gt.boxes = {t: b for t, b in gt.boxes.items() if t in keep}
+            print(f"  subset eval: {len(keep)} predicted samples, {len(gt.boxes)} kept GT samples, "
+                  f"{len(keep & self.run_tokens)} match the frames this script ran", flush=True)
             return gt
-        nde.load_gt = load_gt_subset
+
+        nde.load_prediction, nde.load_gt = load_prediction_rec, load_gt_subset
 
     def __exit__(self, *exc):
-        self.nde.load_gt = self.orig
+        self.nde.load_prediction, self.nde.load_gt = self.orig_lp, self.orig_lg
 
 
 # ----------------------------------------------------------------------------- main
