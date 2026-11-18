@@ -12,8 +12,8 @@ What it does:
   1. Runs the clean fused model on --scan candidate val frames (the same evenly spaced frames
      as the sweep) and picks the frame with the most confident detections.
   2. Attacks that frame's six camera images with PGD (same settings as the sweep).
-  3. Picks the camera that shows the most clean boxes and draws three panels:
-     clean + boxes | attacked + boxes | amplified difference.
+  3. Draws the front camera (clean | attacked | amplified difference) and, below it,
+     a top-down view of every detection before and after, over the LiDAR points.
   4. Prints detection counts and the trust monitor's camera health for both versions.
 
 If the colours look swapped (orange sky, blue skin), rerun with --swap-rb.
@@ -47,6 +47,8 @@ def parse_args():
     p.add_argument("--camera", default=None, choices=CAMERAS, help="force a camera instead of auto-picking")
     p.add_argument("--score-thr", type=float, default=0.3, help="detections drawn/counted above this score")
     p.add_argument("--swap-rb", action="store_true", help="flip the colour-order guess for display")
+    p.add_argument("--bev-range", type=float, default=54.0, help="metres shown around the car in the top-down view")
+    p.add_argument("--cam-boxes", action="store_true", help="also draw boxes on the camera image (experimental)")
     p.add_argument("--out", default="results/attacks/example_attack.png")
     return p.parse_args()
 
@@ -126,6 +128,26 @@ def draw(ax, img, boxes_uv, title, color):
     ax.axis("off")
 
 
+def draw_bev(ax, pts, boxes, color, title, rng):
+    """Top-down view in the LiDAR frame: forward (x) is up, left (y) is left. Points gray, boxes outlined."""
+    ax.set_facecolor("#fcfcfb")
+    ax.scatter(-pts[:, 1], pts[:, 0], s=0.15, c="#a3a29c", linewidths=0, rasterized=True)
+    if len(boxes):
+        corners = boxes.corners.detach().cpu().numpy()[:, [0, 3, 7, 4], :2]   # bottom face, (N, 4, 2)
+        for c in corners:
+            poly = np.vstack([c, c[:1]])
+            ax.plot(-poly[:, 1], poly[:, 0], color=color, lw=1.6)
+    ax.plot([0], [0], marker="^", ms=9, color="#0b0b0b")                     # ego car
+    ax.set_xlim(-rng, rng)
+    ax.set_ylim(-rng, rng)
+    ax.set_aspect("equal")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for s in ax.spines.values():
+        s.set_color("#e4e3df")
+    ax.set_title(title, loc="left", fontsize=11, color="#0b0b0b")
+
+
 def main():
     args = parse_args()
     torch.manual_seed(0)
@@ -173,22 +195,20 @@ def main():
     h_clean, _ = camera_health(clean)
     h_adv, _ = camera_health(adv)
 
-    # 3. pick the camera and project boxes
+    # 3. camera to show (boxes are drawn top-down, so no camera projection is needed)
     clean_np, adv_np = clean[0].cpu().numpy(), adv[0].cpu().numpy()      # (6, 3, H, W)
     H, W = clean_np.shape[2:]
-    mats = projection_matrices(metas[0])
-    if mats is None:
-        print("  no lidar2img in metadata: drawing images without boxes", flush=True)
-    if args.camera:
-        cam = CAMERAS.index(args.camera)
-    else:
-        counts = [len(project_boxes(clean_boxes, mats[c] if mats else None, H, W)) for c in range(len(CAMERAS))]
-        cam = int(np.argmax(counts))
-    m = mats[cam] if mats else None
-    uv_clean = project_boxes(clean_boxes, m, H, W)
-    uv_adv = project_boxes(adv_boxes, m, H, W)
+    cam = CAMERAS.index(args.camera or "CAM_FRONT")
+    uv_clean = uv_adv = []
+    if args.cam_boxes:                                                    # optional, experimental overlay
+        mats = projection_matrices(metas[0])
+        m = mats[cam] if mats else None
+        uv_clean, uv_adv = project_boxes(clean_boxes, m, H, W), project_boxes(adv_boxes, m, H, W)
 
-    # 4. draw
+    pts = inputs["points"][0].detach().cpu().numpy()[:, :3]
+    pts = pts[(np.abs(pts[:, 0]) < args.bev_range) & (np.abs(pts[:, 1]) < args.bev_range)][::3]
+
+    # 4. draw: top row = camera view, bottom row = bird's-eye view of all detections
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -199,27 +219,42 @@ def main():
     diff = adv_np[cam] - clean_np[cam]
     amp = 0.5 / eps01
     diff_img = 0.5 + diff * amp
-
-    fig, axes = plt.subplots(1, 3, figsize=(15, 3.6), facecolor="#fcfcfb")
-    draw(axes[0], to_display(clean_np[cam], swap), uv_clean,
-         f"Clean · {len(uv_clean)} boxes in view", "#1baf7a")
-    draw(axes[1], to_display(adv_np[cam], swap), uv_adv,
-         f"PGD attacked, ε = {args.eps:g}/255 · {len(uv_adv)} boxes in view", "#eb6834")
-    draw(axes[2], to_display(diff_img, swap), [],
-         f"Difference × {amp:.0f} (invisible at ×1)", "#000000")
     hc = "-" if h_clean is None else f"{np.mean(h_clean):.2f}"
     ha = "-" if h_adv is None else f"{np.mean(h_adv):.2f}"
-    fig.text(0.01, 0.02,
-             f"{CAMERAS[cam]} · whole scene (6 cameras): {len(clean_boxes)} → {len(adv_boxes)} detections "
-             f"above {args.score_thr} · monitor health {hc} → {ha} · nuScenes val index {idx}",
-             fontsize=10, color="#52514e")
-    fig.tight_layout(rect=(0, 0.06, 1, 1))
+
+    fig = plt.figure(figsize=(15, 10.5), facecolor="#fcfcfb")
+    gs = fig.add_gridspec(2, 3, height_ratios=[1, 2.1], hspace=0.12, wspace=0.06)
+    draw(fig.add_subplot(gs[0, 0]), to_display(clean_np[cam], swap), uv_clean,
+         f"Clean · {CAMERAS[cam]}", "#1baf7a")
+    draw(fig.add_subplot(gs[0, 1]), to_display(adv_np[cam], swap), uv_adv,
+         f"PGD attacked · ε = {args.eps:g}/255", "#eb6834")
+    draw(fig.add_subplot(gs[0, 2]), to_display(diff_img, swap), [],
+         f"Difference × {amp:.0f} (invisible at × 1)", "#000000")
+    draw_bev(fig.add_subplot(gs[1, 0]), pts, clean_boxes, "#1baf7a",
+             f"Clean · {len(clean_boxes)} detections (top-down)", args.bev_range)
+    draw_bev(fig.add_subplot(gs[1, 1]), pts, adv_boxes, "#eb6834",
+             f"Attacked · {len(adv_boxes)} detections (top-down)", args.bev_range)
+
+    ax = fig.add_subplot(gs[1, 2])
+    ax.axis("off")
+    summary = [
+        ("Detections (all 6 cameras)", f"{len(clean_boxes)}  →  {len(adv_boxes)}"),
+        ("Largest pixel change", f"{linf:.0f} / 255"),
+        ("Monitor camera health", f"{hc}  →  {ha}"),
+    ]
+    y = 0.85
+    for label, value in summary:
+        ax.text(0.05, y, label, fontsize=12, color="#52514e", transform=ax.transAxes)
+        ax.text(0.05, y - 0.09, value, fontsize=24, color="#0b0b0b", fontweight="bold", transform=ax.transAxes)
+        y -= 0.28
+    ax.text(0.05, 0.02, f"Fused BEVFusion · score > {args.score_thr} · LiDAR untouched\n"
+            f"nuScenes val index {idx} · forward is up", fontsize=9.5, color="#52514e", transform=ax.transAxes)
+
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=200, facecolor="#fcfcfb")
+    fig.savefig(out, dpi=200, facecolor="#fcfcfb", bbox_inches="tight")
     plt.close(fig)
 
-    print(f"camera {CAMERAS[cam]}: {len(uv_clean)} -> {len(uv_adv)} boxes in view", flush=True)
     print(f"whole scene: {len(clean_boxes)} -> {len(adv_boxes)} detections > {args.score_thr}", flush=True)
     print(f"linf = {linf:.2f}/255 · monitor health {hc} -> {ha}", flush=True)
     print(f"wrote {out}", flush=True)
