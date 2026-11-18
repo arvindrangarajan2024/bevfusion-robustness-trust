@@ -104,6 +104,48 @@ def table(rows, out):
     (out / "table.md").write_text("\n".join(lines) + "\n")
 
 
+def plot_slide(rows, out):
+    """Single-panel NDS figure for the slide (slide 7 placeholder: pgd_sweep.png), with direct labels."""
+    plt.rcParams.update({"font.size": 12, "axes.edgecolor": INK2, "axes.labelcolor": INK2,
+                         "xtick.color": INK2, "ytick.color": INK2, "text.color": INK})
+    fig, ax = plt.subplots(figsize=(6.4, 3.8), facecolor=SURFACE)
+    ax.set_facecolor(SURFACE)
+    eps_ticks = sorted({r["eps"] for r in rows})
+    _, lid = series(rows, "lidar")
+    if lid:
+        y = lid[0]["NDS"]
+        ax.axhline(y, color=COLORS["lidar"], lw=2, ls=(0, (5, 4)), zorder=1)
+        ax.annotate(f"LiDAR-only (unaffected)  {y:.2f}", (eps_ticks[-1], y), xytext=(0, 7),
+                    textcoords="offset points", ha="right", va="bottom", color=INK2, fontsize=11)
+    lines = [("fused", "pgd", COLORS["pgd"], "Fused · PGD"),
+             ("fused", "fgsm", COLORS["fgsm"], "Fused · FGSM"),
+             ("camera", "pgd", "#1baf7a", "Camera stand-in*")]
+    for modality, attack, color, name in lines:
+        x, rs = series(rows, modality, attack)
+        if not rs:
+            continue
+        y = [r["NDS"] for r in rs]
+        ax.plot(x, y, color=color, lw=2.5, marker="o", ms=8, zorder=3,
+                markeredgecolor=SURFACE, markeredgewidth=2)
+        ax.annotate(f"{name}  {y[-1]:.2f}", (x[-1] + 0.3, y[-1]), xytext=(4, 0),
+                    textcoords="offset points", va="center", color=INK, fontsize=11)
+    ax.set_xticks(eps_ticks)
+    ax.set_xticklabels([f"{e:g}" for e in eps_ticks])
+    ax.set_xlim(-0.4, eps_ticks[-1] + 0.4)
+    ax.set_ylim(0, 0.8)
+    ax.set_xlabel("ε  (pixel levels out of 255)")
+    ax.set_ylabel("NDS")
+    ax.grid(axis="y", color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.text(0.01, 0.01, "*fused checkpoint with all LiDAR input removed · 300 nuScenes val frames",
+             fontsize=8.5, color=INK2)
+    fig.subplots_adjust(left=0.10, right=0.70, bottom=0.21, top=0.96)
+    fig.savefig(out / "pgd_sweep.png", dpi=250, facecolor=SURFACE)
+    plt.close(fig)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--pgd", required=True)
@@ -114,8 +156,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     rows = read(a.pgd) + (read(a.fgsm) if a.fgsm else [])
     plot([r for r in rows if r["modality"] != "camera"], out)
+    plot_slide(rows, out)
     table(rows, out)
-    print(f"wrote {out/'map_vs_eps.png'}, {out/'map_vs_eps.pdf'}, {out/'table.md'}")
+    print(f"wrote {out/'map_vs_eps.png'}, {out/'map_vs_eps.pdf'}, {out/'pgd_sweep.png'}, {out/'table.md'}")
 
 
 if __name__ == "__main__":
