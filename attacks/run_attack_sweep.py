@@ -59,7 +59,7 @@ def parse_args():
     return p.parse_args()
 
 
-# ----------------------------------------------------------------------------- model / data
+# model / data
 
 def build(modality: str, args):
     from mmengine.config import Config
@@ -121,7 +121,7 @@ def build_loader(cfg, args):
     return full, loader, tokens
 
 
-# ----------------------------------------------------------------------------- pixel space <-> model space
+# pixel space <-> model space
 
 def to_pixels(model, imgs):
     """Model-input images -> [0, 1]. Undoes the data preprocessor's mean/std if it applied them."""
@@ -158,7 +158,35 @@ def head_scores(model, inputs, metas):
     return s
 
 
-# ----------------------------------------------------------------------------- one (modality, attack, eps) run
+# trust-monitor camera health
+
+_HEALTH_FN = None
+
+
+def camera_health(pixels):
+    """Per-camera health (brightness/sharpness monitor) of (1, N, 3, H, W) images in [0, 1].
+
+    Uses eval/hpc_common.camera_health_scores (Adam's trust_monitor), the same function the
+    corruption runs use, so attacked and corrupted frames are scored identically.
+    Returns (None, None) for LiDAR-only runs or if the monitor code is not available.
+    """
+    global _HEALTH_FN
+    if pixels is None:
+        return None, None
+    if _HEALTH_FN is None:
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "eval"))
+            from hpc_common import camera_health_scores
+            _HEALTH_FN = camera_health_scores
+        except Exception as e:                      # keep the attack running even without the monitor
+            print(f"  camera health unavailable ({e}); continuing without it", flush=True)
+            _HEALTH_FN = False
+    if not _HEALTH_FN:
+        return None, None
+    return _HEALTH_FN(pixels[0].detach().cpu().numpy())
+
+
+# one (modality, attack, eps) run
 
 def run_split(model, cfg, full_ds, loader, tokens, attack, eps, args):
     """Attack every frame, predict on the result, return (metrics, per-frame records)."""
@@ -189,8 +217,11 @@ def run_split(model, cfg, full_ds, loader, tokens, attack, eps, args):
             adv = fgsm(clean, loss_fn, eps01) if attack == "fgsm" else pgd(clean, loss_fn, eps01, steps=args.steps)
             inputs = {**inputs, "imgs": from_pixels(model, adv)}
             linf = (adv - clean).abs().max().item() * 255
+            seen = adv                                     # the images the model actually sees
         else:
             linf = 0.0
+            seen = to_pixels(model, inputs["imgs"]).detach() if "imgs" in inputs else None
+        cam_health, cam_flags = camera_health(seen)
 
         with torch.no_grad():
             out = model(inputs, samples, mode="predict")
@@ -200,9 +231,12 @@ def run_split(model, cfg, full_ds, loader, tokens, attack, eps, args):
         frames.append(dict(sample_token=tokens[i], eps=eps, attack=attack,
                            boxes_3d=p.bboxes_3d.tensor.cpu().numpy(),
                            scores=p.scores_3d.cpu().numpy(), labels=p.labels_3d.cpu().numpy(),
+                           camera_health=cam_health, camera_flags=cam_flags,
                            linf_norm=linf, runtime_s=time.time() - t0))
         if i % 25 == 0:
-            print(f"  frame {i}/{len(loader)}  {frames[-1]['runtime_s']:.1f}s  linf={linf:.2f}", flush=True)
+            h = "-" if cam_health is None else f"{np.mean(cam_health):.2f}"
+            print(f"  frame {i}/{len(loader)}  {frames[-1]['runtime_s']:.1f}s  linf={linf:.2f}  "
+                  f"mean health={h}", flush=True)
 
     with subset_gt(set(tokens)):
         res = evaluator.evaluate(len(loader.dataset))
@@ -249,7 +283,7 @@ class subset_gt:
         self.nde.load_prediction, self.nde.load_gt = self.orig_lp, self.orig_lg
 
 
-# ----------------------------------------------------------------------------- main
+# main
 
 def main():
     args = parse_args()
