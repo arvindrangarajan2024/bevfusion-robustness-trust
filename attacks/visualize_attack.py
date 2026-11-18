@@ -129,14 +129,14 @@ def draw(ax, img, boxes_uv, title, color):
 
 
 def draw_bev(ax, pts, boxes, color, title, rng):
-    """Top-down view in the LiDAR frame: forward (x) is up, left (y) is left. Points gray, boxes outlined."""
+    """Top-down view in the nuScenes LiDAR frame (x right, y forward), so forward is up. Points gray, boxes outlined."""
     ax.set_facecolor("#fcfcfb")
-    ax.scatter(-pts[:, 1], pts[:, 0], s=0.15, c="#a3a29c", linewidths=0, rasterized=True)
+    ax.scatter(pts[:, 0], pts[:, 1], s=0.15, c="#a3a29c", linewidths=0, rasterized=True)
     if len(boxes):
         corners = boxes.corners.detach().cpu().numpy()[:, [0, 3, 7, 4], :2]   # bottom face, (N, 4, 2)
         for c in corners:
             poly = np.vstack([c, c[:1]])
-            ax.plot(-poly[:, 1], poly[:, 0], color=color, lw=1.6)
+            ax.plot(poly[:, 0], poly[:, 1], color=color, lw=1.6)
     ax.plot([0], [0], marker="^", ms=9, color="#0b0b0b")                     # ego car
     ax.set_xlim(-rng, rng)
     ax.set_ylim(-rng, rng)
@@ -213,7 +213,7 @@ def main():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    swap = not getattr(model.data_preprocessor, "_channel_conversion", False)
+    swap = bool(getattr(model.data_preprocessor, "_channel_conversion", False))   # checked on HPC3 output
     if args.swap_rb:
         swap = not swap
     diff = adv_np[cam] - clean_np[cam]
@@ -222,8 +222,8 @@ def main():
     hc = "-" if h_clean is None else f"{np.mean(h_clean):.2f}"
     ha = "-" if h_adv is None else f"{np.mean(h_adv):.2f}"
 
-    fig = plt.figure(figsize=(15, 10.5), facecolor="#fcfcfb")
-    gs = fig.add_gridspec(2, 3, height_ratios=[1, 2.1], hspace=0.12, wspace=0.06)
+    fig = plt.figure(figsize=(15, 7.6), facecolor="#fcfcfb")
+    gs = fig.add_gridspec(2, 3, height_ratios=[1, 2.75], hspace=0.14, wspace=0.06)
     draw(fig.add_subplot(gs[0, 0]), to_display(clean_np[cam], swap), uv_clean,
          f"Clean · {CAMERAS[cam]}", "#1baf7a")
     draw(fig.add_subplot(gs[0, 1]), to_display(adv_np[cam], swap), uv_adv,
