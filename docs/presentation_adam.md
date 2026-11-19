@@ -234,3 +234,37 @@ Glare: 0.0 in every config. Dark and blur: 100 in every config.
 - Negative-result slide: "Glare is still not flagged as UNTRUSTED on real frames: the glare rule cuts camera health (0.96 -> 0.58) but scene trust stays at 0.75, above the 0.5 line; at night it barely fires."
 - Cost: "Camera-health cost on CPU: 30.5 ms per 1600x900 frame, 3.4 ms at 256x704 (fixes off); 37.7 / 4.0 ms with fixes on."
 - Still pending: calibration, health vs per-frame accuracy (HPC pickles), live ROS 2 run, webcam demo.
+
+## (i) Severity sweep on real frames: nuScenes-mini CAM_FRONT, 105 frames, uncalibrated
+Reproduce: `python tools/monitor_real_severity.py --frames data/frames`. Outputs: `results/tables/monitor_real_severity.{csv,md}`,
+`monitor_real_severity_rules.csv`, `results/figures/monitor_real_severity.png`. 69 tests pass. No threshold changed.
+Definitions: **scene level** = scene trust < 0.5 (UNTRUSTED); **camera level** = at least one camera-level rule fired (any flag).
+3 identical cameras, consistency 1.0, simulated corruptions on real frames.
+
+**% of frames flagged at the scene level (fixes off -> all on), severity 1 / 2 / 3 / 4 / 5:**
+
+| corruption | fixes off | fixes on |
+|---|---|---|
+| dark | 4.8 / 21.9 / 72.4 / 98.1 / 100 | 8.6 / 45.7 / 91.4 / 100 / 100 |
+| blur | 0 / 78.1 / 100 / 100 / 100 | 1.9 / 98.1 / 100 / 100 / 100 |
+| fog | 0 / 0 / 0 / 1.0 / 36.2 | 0 / 0 / 1.9 / 48.6 / 88.6 |
+| glare | 0 / 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 / 0 |
+| CLEAN (false alarm) | 0 | 0 |
+
+**Camera level (any rule fired):** clean frames trip a rule 26.7% of the time with fixes off and 61.0% with fixes on.
+Fixes off: dark 71.4 -> 100 by severity 2, blur 100 at every severity, fog 39.0 -> 100, glare 26.7 / 23.8 / 20.0 / 22.9 / 27.6 (no better than the 26.7 clean rate).
+Fixes on: glare 60.0 / 65.7 / 76.2 / 76.2 / 84.8 against a 61.0 clean rate, so glare at severity 1 is indistinguishable from clean (60.0 vs 61.0).
+
+**Per-rule hit rate vs clean-frame trip rate (severity 5, fixes on; hit % / clean trip %):**
+- `glare` rule on glare: 84.8 / 21.9. It also fires on blur frames (21.0), the same as on clean frames, so it only separates glare from clean. Useful for glare, but it trips on about 1 in 5 clean frames.
+- `haze` on fog: 100 / 21.0. It also fires on dark (74.3) and blur (27.6).
+- `blurry` on blur: 100 / 20.0. It also fires on fog (100), dark (74.3) and glare (27.6): it is a general "image degraded" signal, not specific to blur.
+- `too_dark` on dark: 74.3 / 6.7. `low_contrast` on dark and fog: 74.3 / 0.0. `dead_camera` fires on 25.7% of severity-5 dark frames (near-black).
+- Clean-frame trip rates per rule: too_dark 6.7%, overexposed 0%, blurry 20.0%, low_contrast 0%, dead_camera 0%, glare 21.9%, haze 21.0%.
+
+**Reading it honestly:**
+- At the scene level there are no false alarms on clean frames, with or without the fixes. But the camera-level rules trip on 27% (off) to 61% (on) of clean frames, so a camera-level warning on its own is a weak alarm with these uncalibrated thresholds.
+- Glare is never flagged at the scene level at any severity, with or without the fix; the glare rule raises the camera-level rate but starts from a high clean trip rate.
+- Fog is only flagged at the scene level at severities 4 and 5; the haze rule moves detection earlier (48.6% vs 1.0% at severity 4) at the cost of more clean-frame camera-level trips.
+- Dark and blur are flagged at the scene level by severity 3 even with fixes off.
+- Hit rates are over 105 frames from 10 scenes, not independent samples; no confidence intervals were computed.
