@@ -1,0 +1,15 @@
+attack,eps,signal,auroc,n_clean,n_attacked
+fgsm,1.0,cross-modal agreement,0.7633555555555556,300,300
+fgsm,1.0,camera health,0.49089444444444447,300,300
+fgsm,2.0,cross-modal agreement,0.8195888888888889,300,300
+fgsm,2.0,camera health,0.47979444444444447,300,300
+fgsm,4.0,cross-modal agreement,0.7998611111111111,300,300
+fgsm,4.0,camera health,0.4777722222222222,300,300
+fgsm,8.0,cross-modal agreement,0.69035,300,300
+fgsm,8.0,camera health,0.4630111111111111,300,300
+pgd,1.0,cross-modal agreement,0.9336833333333333,300,300
+pgd,2.0,cross-modal agreement,0.9627111111111111,300,300
+pgd,2.0,camera health,0.48588888888888887,300,300
+pgd,4.0,cross-modal agreement,0.9686166666666667,300,300
+pgd,8.0,cross-modal agreement,0.9695833333333334,300,300
+pgd,8.0,camera health,0.47575555555555554,300,300
