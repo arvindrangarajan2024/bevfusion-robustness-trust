@@ -21,14 +21,30 @@ DEFAULTS = {
         "sharpness_min": 60.0,
         "contrast_min": 25.0,
         "black_frame_max": 5.0,
+        # Optional rules, OFF by default so the baseline stays reproducible.
+        "glare": {"enabled": False, "saturation_level": 250, "frac_ok": 0.02, "frac_zero": 0.20},
+        "haze": {"enabled": False, "contrast_ok": 40.0, "contrast_zero": 10.0},
     },
     "scene_trust": {
         "w_camera": 0.6,
         "w_detection": 0.4,
         "consistency_window": 5,
         "untrusted_below": 0.5,
+        # Optional: scene trust may not exceed (worst camera score + margin). OFF by default.
+        "worst_camera_cap": {"enabled": False, "margin": 0.3},
     },
 }
+
+
+def _merged(section: str, cfg: dict | None) -> dict:
+    """DEFAULTS[section] overridden by cfg[section]; nested rule dicts are merged key by key."""
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULTS[section].items()}
+    for k, v in ((cfg or {}).get(section) or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k].update(v)
+        else:
+            out[k] = v
+    return out
 
 
 @dataclass
@@ -49,9 +65,15 @@ def image_stats(img: np.ndarray) -> tuple[float, float, float]:
     return brightness, sharpness, contrast
 
 
+def saturated_fraction(img: np.ndarray, level: float = 250) -> float:
+    """Share of grey pixels at or above `level` (blown-out highlights)."""
+    grey = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    return float((grey >= level).mean())
+
+
 def camera_health(img: np.ndarray, cfg: dict | None = None) -> CameraHealth:
     """Score one camera frame. Each rule scales the score down smoothly instead of failing hard."""
-    c = {**DEFAULTS["camera_health"], **((cfg or {}).get("camera_health", {}))}
+    c = _merged("camera_health", cfg)
     b, s, k = image_stats(img)
     flags = []
 
@@ -71,6 +93,17 @@ def camera_health(img: np.ndarray, cfg: dict | None = None) -> CameraHealth:
     if k < c["contrast_min"]:
         score *= k / c["contrast_min"]
         flags.append("low_contrast")
+
+    g = c["glare"]
+    if g["enabled"]:
+        frac = saturated_fraction(img, g["saturation_level"])
+        if frac > g["frac_ok"]:
+            score *= max(0.0, 1.0 - (frac - g["frac_ok"]) / (g["frac_zero"] - g["frac_ok"]))
+            flags.append("glare")
+    hz = c["haze"]
+    if hz["enabled"] and k < hz["contrast_ok"]:
+        score *= max(0.0, (k - hz["contrast_zero"]) / (hz["contrast_ok"] - hz["contrast_zero"]))
+        flags.append("haze")
 
     return CameraHealth(float(np.clip(score, 0.0, 1.0)), b, s, k, flags)
 
@@ -99,8 +132,11 @@ class DetectionConsistency:
 
 def scene_trust(camera_scores, detection_consistency: float, cfg: dict | None = None) -> tuple[float, bool]:
     """Combine per-camera health and detection consistency. Returns (trust, is_untrusted)."""
-    c = {**DEFAULTS["scene_trust"], **((cfg or {}).get("scene_trust", {}))}
+    c = _merged("scene_trust", cfg)
     cam = float(np.mean(camera_scores)) if len(camera_scores) else 0.0
     trust = c["w_camera"] * cam + c["w_detection"] * detection_consistency
+    cap = c["worst_camera_cap"]
+    if cap["enabled"] and len(camera_scores):
+        trust = min(trust, float(np.min(camera_scores)) + cap["margin"])
     trust = float(np.clip(trust, 0.0, 1.0))
     return trust, trust < c["untrusted_below"]

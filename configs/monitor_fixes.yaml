@@ -1,0 +1,21 @@
+# Slide-9 fixes switched ON. Use with: python tools/monitor_baseline.py --config configs/monitor_fixes.yaml
+# The default configs/monitor.yaml keeps every fix OFF so the baseline stays reproducible.
+#
+# WARNING: the glare and haze numbers below are UNCALIBRATED placeholders. They were NOT derived from
+# real nuScenes frames (none were available). Real sky and headlights saturate some pixels in clean
+# frames, so frac_ok must come from clean-frame percentiles. Run tools/calibrate_monitor.py on clean
+# nuScenes-mini frames and use its output (configs/monitor_calibrated.yaml) instead.
+camera_health:
+  glare:
+    enabled: true
+    saturation_level: 250   # grey level counted as blown out
+    frac_ok: 0.02           # saturated fraction tolerated with no penalty
+    frac_zero: 0.20         # saturated fraction at which health reaches 0
+  haze:
+    enabled: true
+    contrast_ok: 40.0       # grey-level std at or above this: no penalty
+    contrast_zero: 10.0     # std at which health reaches 0
+scene_trust:
+  worst_camera_cap:
+    enabled: true
+    margin: 0.3             # scene trust <= worst camera score + margin
