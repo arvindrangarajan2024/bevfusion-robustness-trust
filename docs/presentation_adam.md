@@ -1,6 +1,7 @@
 # Adam's presentation material (Thu Nov 19, 10 min + 5 min Q&A)
 
-Status as of Nov 18. Everything below is limited to what exists today.
+Status as of Nov 19. Sections (a)-(g) use the synthetic conftest frame and are a mechanism check only; section (h) has the real
+nuScenes-mini CAM_FRONT results, which differ from the synthetic ones in important ways.
 "Pending" means it has not been run.
 
 ## Authorship note
@@ -74,8 +75,8 @@ HPC per-frame logs, and it is my plan for the next week."
    interpretable and near-free. The cost is that they miss what they have no rule for (glare, PGD).
 2. **Why a synthetic clip?** nuScenes-mini frames were not available on my machine when I ran the baseline.
    It gives a controlled, reproducible check that each rule responds, and it says nothing about real-world accuracy.
-3. **Was it tested on nuScenes?** Not yet by me. The monitor code is called inside the HPC evaluation
-   scripts and logs camera health per frame, but I have not analysed those logs. Pending.
+3. **Was it tested on nuScenes?** Yes, on nuScenes-mini CAM_FRONT (105 frames from 10 scenes, uncalibrated thresholds):
+   see section (h). The corruptions are simulated on real frames, not real bad weather, and I have not yet joined health to per-frame accuracy.
 4. **Why was glare missed?** Mean brightness barely moves when a small region saturates; severity-5 glare
    gets camera health 1.00. The planned fix is a saturated-fraction rule.
 5. **Does it catch PGD?** No. PGD perturbs pixels imperceptibly, so image statistics stay clean. Kathleen's
@@ -167,3 +168,69 @@ The cap flips the most conditions, but it only changes scene trust, not camera h
 
 **Flag independence:** the flags do not read each other. The cap acts only on scene trust, and sees whatever camera scores glare/haze produce.
 The haze rule also fires on the dark frame, so it is not specific to fog.
+
+## (h) Real frames: nuScenes-mini CAM_FRONT, 105 frames, uncalibrated
+Reproduce: `python tools/extract_frames.py` then `python tools/monitor_{baseline,before_after,ablation,cost}.py --frames data/frames`
+(data and images are gitignored, never committed). Tables: `results/tables/monitor_real_{baseline,before_after,ablation}.{csv,md}`,
+`monitor_cost_real.csv`, per-frame rows in `monitor_real_frames.csv`. 6 new tests need no dataset; 65 tests pass in total.
+
+**Data.** 10 scenes, 404 CAM_FRONT keyframes; every 4th per scene = 105 frames. Tags from the scene description: day 74 frames
+(7 scenes), night 21 (2 scenes), rain 10 (1 scene, "Night, after rain": a wet road at night, not necessarily falling rain).
+Rain is one scene and night is two, so the splits are small and frames within a scene are not independent.
+Severity-5 dark/blur/fog/glare from `corruptions.py` applied at full 1600x900. Each frame is 3 identical cameras, consistency 1.0.
+"All off" = baseline; "all on" = glare + haze + worst-camera cap from `configs/monitor_fixes.yaml`. No threshold was changed or calibrated.
+
+**False alarms on CLEAN real frames (the key check).** Clean frames flagged UNTRUSTED: **0 of 105** with fixes off and with all on
+(day 0/74, night 0/21, rain 0/10; same for each fix alone). The lowest clean scene trust is 0.82 off and 0.71 on.
+But the fixes cost clean-frame camera health: mean 0.962 off -> 0.880 all on (night clean: 0.961 -> 0.833 with the haze rule).
+Individual rules fire on clean frames too: with fixes off, `blurry` fires on 21/105 clean frames and `too_dark` on 7/105; all on adds glare on 23 and haze on 22,
+so 64/105 clean frames trip at least one camera-level rule (28/105 off) without any being flagged UNTRUSTED.
+
+**Baseline (all fixes off), mean +/- std over frames; camera health / scene trust / % UNTRUSTED:**
+
+| corruption (sev 5) | camera health | scene trust | UNTRUSTED |
+|---|---|---|---|
+| clean | 0.962 +/- 0.071 | 0.977 +/- 0.043 | 0.0% |
+| dark | 0.006 +/- 0.009 | 0.404 +/- 0.005 | 100% |
+| blur | 0.032 +/- 0.006 | 0.419 +/- 0.003 | 100% |
+| fog | 0.264 +/- 0.151 | 0.559 +/- 0.090 | 36.2% (day 51.4, night 0, rain 0) |
+| glare | 0.959 +/- 0.084 | 0.975 +/- 0.050 | 0.0% |
+
+**All fixes on:**
+
+| corruption | camera health | scene trust | UNTRUSTED |
+|---|---|---|---|
+| clean | 0.880 +/- 0.134 | 0.928 +/- 0.081 | 0.0% |
+| dark | 0.001 +/- 0.003 | 0.301 +/- 0.003 | 100% |
+| blur | 0.029 +/- 0.007 | 0.329 +/- 0.007 | 100% |
+| fog | 0.107 +/- 0.061 | 0.406 +/- 0.060 | 88.6% (day 98.6, night 76.2, rain 40.0) |
+| glare | 0.579 +/- 0.253 | 0.747 +/- 0.152 | 0.0% (day: health 0.444; night 0.993; rain 0.705) |
+
+**Per-fix alone, % UNTRUSTED (all 105 frames):** fog: off 36.2, glare rule 36.2, cap 51.4, haze 82.9, all on 88.6.
+Glare: 0.0 in every config. Dark and blur: 100 in every config.
+
+**Where real frames differ from the synthetic frame (honest list):**
+- **Dark:** on real frames it is already caught without any fix (camera health 0.006, 100% UNTRUSTED). On the synthetic frame it was borderline (health 0.17, scene trust 0.50, not flagged).
+- **Fog:** on real frames the baseline already reduces health a lot (0.26) and flags 36% (51% of day frames), while the synthetic frame gave 0.86 and no flag.
+  So "fog is weak" holds for night and rain frames (0% flagged at baseline) but not for day frames. The haze rule raises the day-frame detection to 98.6%, but also lowers clean night health.
+- **Glare:** the glare rule lowers camera health on real frames (0.96 -> 0.58, day 0.94 -> 0.44) but **no glare frame is flagged UNTRUSTED** in any config
+  (on the synthetic frame the fix did flag it). At night it barely changes anything (0.993); a likely reason is that the additive glare disc saturates fewer pixels on dark images,
+  which I have not verified. Glare detection on real frames is therefore only partial.
+- **Worst-camera cap:** with 3 identical cameras it is just a ceiling of (health + 0.3), so this test does not exercise the "dead camera hidden by averaging" case. That case was not run on real frames.
+- **Rain:** one scene only (10 frames); treat as an example, not a rate.
+- These are simulated corruptions on clean real frames, not real fog, glare or rain, and nothing is calibrated.
+
+**Cost on CPU** (AMD Ryzen 5 220, Python 3.12.10, numpy 1.26.4, OpenCV 4.11.0, 200 runs after 20 warmup, one quiet run; camera-health step only):
+
+| image size | fixes off median / p95 | all on median / p95 |
+|---|---|---|
+| 1600x900 (real full-res) | 30.5 / 39.2 ms | 37.7 / 45.6 ms |
+| 256x704 | 3.4 / 5.0 ms | 4.0 / 5.6 ms |
+
+(Section (g) timings were measured earlier with numpy 2.5.5 / OpenCV 5.1.0 on the synthetic frame; this environment has numpy 1.26.4, so don't mix the two sets.)
+
+**Slide lines.**
+- Live-monitor slide: "On nuScenes-mini CAM_FRONT (105 frames, uncalibrated), 0/105 clean frames were flagged UNTRUSTED, including 21 night and 10 after-rain frames; severity-5 dark and blur were flagged 100%, fog 36% (88.6% with the haze rule) and glare 0%."
+- Negative-result slide: "Glare is still not flagged as UNTRUSTED on real frames: the glare rule cuts camera health (0.96 -> 0.58) but scene trust stays at 0.75, above the 0.5 line; at night it barely fires."
+- Cost: "Camera-health cost on CPU: 30.5 ms per 1600x900 frame, 3.4 ms at 256x704 (fixes off); 37.7 / 4.0 ms with fixes on."
+- Still pending: calibration, health vs per-frame accuracy (HPC pickles), live ROS 2 run, webcam demo.
