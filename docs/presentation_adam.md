@@ -80,8 +80,8 @@ HPC per-frame logs, and it is my plan for the next week."
    gets camera health 1.00. The planned fix is a saturated-fraction rule.
 5. **Does it catch PGD?** No. PGD perturbs pixels imperceptibly, so image statistics stay clean. Kathleen's
    fused-vs-LiDAR agreement is the proposed complement; ask her for its detection numbers.
-6. **Monitor overhead?** I have not measured it on the full pipeline. The checks are simple per-frame
-   OpenCV statistics, so I expect it to be small, but that is a guess until profiled. Don't quote a number.
+6. **Monitor overhead?** See section (g): the camera-health computation takes about 3.6 ms (256x704) to 7.0 ms (450x800)
+   per frame on one CPU core of a laptop-class CPU, fixes off; not measured on the full pipeline or on GPU.
 7. **What does "before it fails" mean here?** The monitor flags degraded inputs. Whether trust falls *before*
    accuracy falls is not shown yet (needs per-frame accuracy joined on frame token). Until then the honest
    claim is "detects corruption", not "predicts accuracy drop".
@@ -140,3 +140,30 @@ I have not seen the screenshot, so this is deduced from the numbers; please conf
   (includes detection consistency, which defaults to 1.0 until detections arrive). The nodes have not been run live,
   so the screenshot cannot have come from a full ROS run with detections; treat it as a synthetic-frame readout.
 - Relabel the slide column "camera health". If you want to show scene trust, the values are in section (a).
+
+## (g) Ablation and cost (synthetic frame, severity 5, 3 cameras, consistency 1.0; thresholds uncalibrated)
+Sources: `results/tables/monitor_ablation.{csv,md}` (`python tools/monitor_ablation.py`),
+`results/tables/monitor_cost.csv` (`python tools/monitor_cost.py`). Tests: `tests/test_monitor_ablation.py` (59 tests pass in total).
+
+**Negative-result slide, one sentence:** On the synthetic frame, the glare rule alone fixes glare (camera health 1.00 -> 0.00,
+scene trust 1.00 -> 0.40, now UNTRUSTED), the worst-camera cap alone fixes the dead camera (scene trust 0.80 -> 0.30, now
+UNTRUSTED) and no single fix flags fog as UNTRUSTED (haze alone lowers fog camera health 0.86 -> 0.33 but scene trust stays 0.60);
+side effects: the haze rule also lowers dark camera health (0.17 -> 0.02) and the cap alone also flips dark to UNTRUSTED (0.50 -> 0.47).
+(Synthetic frame, uncalibrated thresholds.)
+
+**Live-monitor slide, one sentence:** The camera-health computation costs a median 3.6 ms per frame at 256x704 and 7.0 ms at 450x800
+on one CPU (AMD Ryzen 5 220, Python 3.12.10, numpy 2.5.5, 200 runs after 20 warmup), and 3.8 ms / 8.1 ms with all fixes on;
+CPU only, per camera frame, not measured in the full pipeline.
+(p95: 5.4 / 11.3 ms off, 4.9 / 12.7 ms on. The p95 at 256x704 is lower with fixes on than off, which is timing noise from one
+machine, so read the on/off difference as roughly 0.3-1 ms, not as exact.)
+
+**Q: What does the monitor cost?** Median 3.6 ms per camera frame at 256x704 and 7.0 ms at 450x800 on a single CPU
+(8.1 ms and 3.8 ms with the three fixes on). That is the camera-health step only, on CPU. I have not measured GPU, the ROS node, or six cameras together.
+
+**Q: Which fix matters most?** It depends on the failure, and this is from a synthetic frame with uncalibrated thresholds, so treat it as indicative only.
+Each fix is the only one that fixes its own case: glare only by the glare rule, a dead camera only by the cap. Counting conditions flipped from
+trusted to UNTRUSTED (five tested): the cap alone flips 2 (dark, dead camera), haze alone flips 1 (dark), glare alone flips 1 (glare), and none flips fog.
+The cap is the cheapest and broadest, but it only changes scene trust, not camera health; whether it is too strict is unknown without real data.
+
+**Flag independence:** the flags do not read each other. The cap acts only on scene trust, and sees whatever camera scores glare/haze produce.
+The haze rule also fires on the dark frame, so it is not specific to fog.
