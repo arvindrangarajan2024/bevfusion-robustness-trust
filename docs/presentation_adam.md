@@ -16,8 +16,10 @@ and will keep showing them as an unlinked author. History was not rewritten.
 - Fixed-rule monitor: per-camera health from brightness, sharpness, contrast and dead-frame checks,
   combined with detection-count stability into a scene trust score. Nothing is trained.
 - Result on a **synthetic test frame** (gradient + checkerboard, severity-5 corruptions), per-camera health:
-  CLEAN 1.00, DARK 0.17, BLUR <see results/tables/monitor_baseline.csv>, FOG 0.86, GLARE 1.00.
-- 3-camera setup, 1 camera dead: mean camera health 0.67 (2 of 3 cameras fine).
+  CLEAN 1.00, DARK 0.17, BLUR 0.04 (reproduced value 0.0417; the old slide said 0.05), FOG 0.86, GLARE 1.00.
+- 3-camera setup (FRONT_LEFT, FRONT, FRONT_RIGHT), 1 camera dead: mean camera health 0.67 (2 of 3 fine).
+  Label this "mean camera health", not "scene trust": scene trust for the same case is 0.80 (consistency 1.0).
+- Reproduce: `python tools/monitor_baseline.py` -> `results/tables/monitor_baseline.csv`.
 - Status: scoring code and unit tests done (44 pass). ROS 2 nodes written but **not yet run live**.
   Webcam demo script not yet written.
 - Caveat on the slide: synthetic frame, not nuScenes.
@@ -49,9 +51,9 @@ Each rule scales a 0-to-1 health score down. Scene trust combines the camera sco
 detection count is over the last few frames.
 
 Here are the baseline numbers. I want to be clear that they come from a synthetic test frame, not nuScenes.
-Clean scores 1.00. Darkness drops to 0.17 and blur to near zero, so those two are caught. Fog only drops to 0.86.
-Glare scores 1.00, so it is missed completely. And with three cameras, one dead gives a mean of 0.67, which is
-averaging hiding a total failure.
+Clean scores 1.00. Darkness drops to 0.17 and blur to 0.04, so those two are caught. Fog only drops to 0.86.
+Glare scores 1.00, so it is missed completely. And with three cameras, one dead gives a mean camera health of 0.67,
+and the scene trust is still 0.80, so the scene counts as trusted. That is averaging hiding a total failure.
 
 Those are the negative results, and they point at the fixes: a bright-region rule for glare, a cap on trust
 from the worst camera, and thresholds for fog calibrated from clean nuScenes data. PGD attacks are a different
@@ -89,3 +91,29 @@ HPC per-frame logs, and it is my plan for the next week."
 - Anything implying the six slide-8 numbers come from nuScenes, or from a real clip.
 - "Calibrated thresholds": still the original guesses.
 - Any monitor overhead figure.
+
+## (e) Results of the slide-9 fixes (synthetic frame only)
+Reproduce: `python tools/monitor_before_after.py`; config `configs/monitor_fixes.yaml`; tests `tests/test_monitor_fixes.py`
+(52 tests pass in total). All fixes are behind config flags, OFF by default, so the baseline numbers did not change.
+
+| condition (sev 5) | camera health before -> after | scene trust before -> after | flagged UNTRUSTED before -> after |
+|---|---|---|---|
+| clean | 1.00 -> 1.00 | 1.00 -> 1.00 | no -> no |
+| dark | 0.17 -> 0.02 | 0.50 -> 0.32 | no -> yes |
+| blur | 0.04 -> 0.04 | 0.43 -> 0.34 | yes -> yes |
+| fog | 0.86 -> 0.33 | 0.92 -> 0.60 | no -> **no** |
+| glare | 1.00 -> 0.00 | 1.00 -> 0.30 | no -> yes |
+| 1 of 3 cams dead | 0.00 (mean 0.67) | 0.80 -> 0.30 | no -> yes |
+
+How to read this honestly:
+- The glare rule, worst-camera cap and haze rule all change the score in the intended direction on this frame.
+- **These thresholds are NOT calibrated on real data.** They are placeholders, and the haze one was set with this
+  synthetic frame in view (its clean contrast is 46), so this is a check that the mechanism works, not evidence of
+  performance. No nuScenes frames were available, and the calibration tool (`tools/calibrate_monitor.py`, split by
+  scene, tested on synthetic scenes only) has **not been run on real frames**.
+- Fog is still not flagged UNTRUSTED (0.60 > 0.5) even though its camera health fell from 0.86 to 0.33.
+- The haze rule also fires on the dark frame (low contrast), so dark is penalised twice. Not a problem for detection, but it means the
+  rules overlap; the drop-one-rule ablation (pending) would show it.
+- The worst-camera cap makes any single dead camera mark the scene untrusted. Whether that is too strict is unknown without real data.
+- Still **pending**: nuScenes-mini calibration, drop-one-rule / mean-vs-worst / severity 1-5 ablations (Step C),
+  and health vs per-frame accuracy (Step D, needs HPC pickles). Until D exists, claim "detects corruption", never "predicts accuracy drop".
