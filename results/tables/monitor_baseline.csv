@@ -1,0 +1,7 @@
+condition,severity,camera_health,flags,mean_camera_health_3cam,scene_trust_3cam,untrusted
+clean,,1.0000,,1.0000,1.0000,False
+dark,5,0.1742,too_dark|low_contrast,0.1742,0.5045,False
+blur,5,0.0417,blurry,0.0417,0.4250,True
+fog,5,0.8588,low_contrast,0.8588,0.9153,False
+glare,5,1.0000,,1.0000,1.0000,False
+1_cam_dead,5,0.0000,dead_camera,0.6667,0.8000,False
