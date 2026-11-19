@@ -63,8 +63,8 @@ Independence of the flags:
   change camera health; the worst-camera cap acts only on scene trust and never changes camera health.
 - The effects are not independent in what they act on: the cap is applied to the camera scores the other two rules
   produce, so with glare or haze on, the cap sees the lowered scores.
-- The haze rule also fires on conditions other than fog (see the dark and blur rows: haze_alone vs all_off).
-  `camera_flags` shows which rules fired.
+- The haze rule also fires on the dark frame, not only on fog (dark: haze_alone vs all_off). It does not change
+  blur, glare or the dead camera. `camera_flags` shows which rules fired.
 """
 
 

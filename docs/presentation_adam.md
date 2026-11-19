@@ -158,12 +158,12 @@ CPU only, per camera frame, not measured in the full pipeline.
 machine, so read the on/off difference as roughly 0.3-1 ms, not as exact.)
 
 **Q: What does the monitor cost?** Median 3.6 ms per camera frame at 256x704 and 7.0 ms at 450x800 on a single CPU
-(8.1 ms and 3.8 ms with the three fixes on). That is the camera-health step only, on CPU. I have not measured GPU, the ROS node, or six cameras together.
+(3.8 ms and 8.1 ms with the three fixes on). That is the camera-health step only, on CPU. I have not measured GPU, the ROS node, or six cameras together.
 
 **Q: Which fix matters most?** It depends on the failure, and this is from a synthetic frame with uncalibrated thresholds, so treat it as indicative only.
 Each fix is the only one that fixes its own case: glare only by the glare rule, a dead camera only by the cap. Counting conditions flipped from
 trusted to UNTRUSTED (five tested): the cap alone flips 2 (dark, dead camera), haze alone flips 1 (dark), glare alone flips 1 (glare), and none flips fog.
-The cap is the cheapest and broadest, but it only changes scene trust, not camera health; whether it is too strict is unknown without real data.
+The cap flips the most conditions, but it only changes scene trust, not camera health; whether it is too strict is unknown without real data.
 
 **Flag independence:** the flags do not read each other. The cap acts only on scene trust, and sees whatever camera scores glare/haze produce.
 The haze rule also fires on the dark frame, so it is not specific to fog.
