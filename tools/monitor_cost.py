@@ -21,6 +21,7 @@ from monitor_ablation import build_config  # noqa: E402
 from monitor_baseline import ROOT, health, synthetic_frame  # noqa: E402
 
 SIZES = [(450, 800), (256, 704)]
+REAL_SIZES = [(900, 1600), (256, 704)]
 CONFIGS = {"fixes_off": (False, False, False), "fixes_all_on": (True, True, True)}
 
 
@@ -50,12 +51,13 @@ def time_ms(img, cfg, runs: int, warmup: int) -> list[float]:
     return t
 
 
-def measure(runs: int = 200, warmup: int = 20) -> list[dict]:
+def measure(runs: int = 200, warmup: int = 20, base=None, sizes=None) -> list[dict]:
     meta = dict(cpu=cpu_model(), python=platform.python_version(), numpy=np.__version__, opencv=cv2.__version__)
-    base = synthetic_frame()
+    base = synthetic_frame() if base is None else base
     rows = []
-    for h, w in SIZES:
-        img = np.ascontiguousarray(cv2.resize(base, (w, h)))
+    for h, w in (sizes or SIZES):
+        img = base if base.shape[:2] == (h, w) else cv2.resize(base, (w, h))
+        img = np.ascontiguousarray(img)
         for name, flags in CONFIGS.items():
             t = time_ms(img, build_config(*flags), runs, warmup)
             rows.append(dict(image_size=f"{h}x{w}", config=name, runs=runs, warmup=warmup,
@@ -68,9 +70,17 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--runs", type=int, default=200)
     p.add_argument("--warmup", type=int, default=20)
-    p.add_argument("--out", default=str(ROOT / "results" / "tables" / "monitor_cost.csv"))
+    p.add_argument("--frames", default=None, help="folder of real frames: time on the first real 1600x900 frame")
+    p.add_argument("--out", default=None)
     a = p.parse_args()
-    rows = measure(a.runs, a.warmup)
+    if a.frames:
+        fd = Path(a.frames)
+        first = sorted(q for q in fd.glob("*.jpg"))[0]
+        rows = measure(a.runs, a.warmup, base=cv2.imread(str(first)), sizes=REAL_SIZES)
+        a.out = a.out or str(ROOT / "results" / "tables" / "monitor_cost_real.csv")
+    else:
+        rows = measure(a.runs, a.warmup)
+        a.out = a.out or str(ROOT / "results" / "tables" / "monitor_cost.csv")
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     with open(a.out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))

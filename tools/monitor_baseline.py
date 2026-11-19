@@ -17,6 +17,7 @@ import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 for pkg in ("fault_injector", "trust_monitor"):
     sys.path.insert(0, str(ROOT / "ros2_ws" / "src" / pkg))
 from fault_injector import corruptions  # noqa: E402
@@ -58,7 +59,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", default=None)
     p.add_argument("--out", default=str(ROOT / "results" / "tables" / "monitor_baseline.csv"))
+    p.add_argument("--frames", default=None, help="folder of real frames (data/frames); default is the synthetic frame")
     a = p.parse_args()
+    if a.frames:
+        from monitor_frames import run_tool, to_md
+        print(to_md(run_tool(a.frames, ["all_off"], "monitor_real_baseline", "All fixes off (baseline).")))
+        return
     cfg = yaml.safe_load(open(a.config)) if a.config else None
     rows = run(cfg)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)

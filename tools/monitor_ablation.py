@@ -69,6 +69,16 @@ Independence of the flags:
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--frames", default=None, help="folder of real frames (data/frames); default is the synthetic frame")
+    a = ap.parse_args()
+    if a.frames:
+        from monitor_frames import run_tool, to_md
+        print(to_md(run_tool(a.frames, list(CONFIGS), "monitor_real_ablation",
+                             "Configs: all_off, each fix alone, all_on."), ["corruption", "config", "group", "n_frames",
+                             "camera_health_mean", "scene_trust_mean", "pct_untrusted"]))
+        return
     rows = run()
     out = ROOT / "results" / "tables"
     out.mkdir(parents=True, exist_ok=True)

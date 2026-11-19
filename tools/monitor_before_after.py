@@ -14,6 +14,17 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from monitor_baseline import ROOT, run  # noqa: E402
 
+import argparse  # noqa: E402
+
+_p = argparse.ArgumentParser()
+_p.add_argument("--frames", default=None, help="folder of real frames (data/frames); default is the synthetic frame")
+_args = _p.parse_args()
+if _args.frames:
+    from monitor_frames import run_tool, to_md
+    print(to_md(run_tool(_args.frames, ["all_off", "all_on"], "monitor_real_before_after",
+                         "all_off = before, all_on = after (all three fixes).")))
+    sys.exit(0)
+
 before = run(None)
 after = run(yaml.safe_load(open(ROOT / "configs" / "monitor_fixes.yaml")))
 out = ROOT / "results" / "tables"
