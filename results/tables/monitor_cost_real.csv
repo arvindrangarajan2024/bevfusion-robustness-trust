@@ -1,0 +1,5 @@
+image_size,config,runs,warmup,median_ms,p95_ms,cpu,python,numpy,opencv
+900x1600,fixes_off,200,20,30.463,39.248,AMD Ryzen 5 220 w/ Radeon 740M,3.12.10,1.26.4,4.11.0
+900x1600,fixes_all_on,200,20,37.714,45.629,AMD Ryzen 5 220 w/ Radeon 740M,3.12.10,1.26.4,4.11.0
+256x704,fixes_off,200,20,3.369,5.037,AMD Ryzen 5 220 w/ Radeon 740M,3.12.10,1.26.4,4.11.0
+256x704,fixes_all_on,200,20,3.991,5.630,AMD Ryzen 5 220 w/ Radeon 740M,3.12.10,1.26.4,4.11.0
