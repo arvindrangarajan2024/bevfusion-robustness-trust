@@ -3,6 +3,11 @@
 **Team:** Adam Sabry, Arvind R., Kathleen Ngo-Nguyen
 **Project option:** 1 (Apply & Evaluate). Every model is pretrained and frozen, and nothing is trained.
 
+**Summary.** This is a CMPE 249 project on BEVFusion (camera + LiDAR fusion for 3D detection on nuScenes). It is
+Option 1: every model is pretrained and frozen. Arvind reproduces BEVFusion and compares the camera-only, LiDAR-only and
+fused checkpoints, Kathleen runs adversarial attacks, and Adam owns the fault injector, the rule-based trust monitor and
+the live webcam demo. See [Status](#status) for what is finished, tested and still open.
+
 We compare BEVFusion's **camera-only**, **LiDAR-only** and **fused** checkpoints on nuScenes, looking at:
 
 1. **Fusion cost:** accuracy (mAP/NDS) against latency, GPU memory and power.
@@ -25,9 +30,10 @@ Embedded/TensorRT build: [CUDA-BEVFusion](https://github.com/NVIDIA-AI-IOT/Lidar
 │   └── trust_monitor/            Per-camera health + scene trust scores
 ├── attacks/                      Offline FGSM/PGD against the camera branch (PyTorch)
 ├── eval/                         Modality comparison, day/night + rain splits, latency profiling
-├── tools/                        nuScenes → ROS 2 bag conversion
+├── tools/                        nuScenes → ROS 2 bag conversion; live demo (live_demo.py, camera_id.py, ...)
 ├── configs/                      Corruption and monitor thresholds (YAML)
-├── scripts/                      Environment setup (fetches pinned upstream BEVFusion)
+├── scenarios/                    Scripted 90 s live-demo run (demo_full.json)
+├── scripts/                      Environment setup; one-command live demo (run_demo.bat / run_demo.ps1)
 ├── tests/                        Unit tests for ROS-free logic (run on any machine)
 ├── docs/                         ROS interface contract, notes
 └── results/                      Plots and tables only (raw dumps are git-ignored)
@@ -83,19 +89,57 @@ Commit the CSVs and figures to `results/`. The per-frame `.pkl` dumps stay on HP
 fused checkpoint with every LiDAR input zeroed. Image corruptions and attacks cannot reach "lidar", so it is
 run clean once and shown as a flat reference.
 
-## Demo
+## Live demo (quick start)
 
-Live demo: webcam and a USB camera -> fault injector -> trust monitor -> overlay and mp4 recorder. Plain Python
-and OpenCV on CPU (Windows-friendly); it uses the same `corruptions.py` and `health.py` as the offline tools, on
-256x704 frames. Thresholds are uncalibrated.
+Camera feed -> fault injector (fog, dark, glare, blur, drop at severity 1-5) -> trust monitor (per-camera health and
+scene trust) -> overlay window and mp4 recorder. Plain Python and OpenCV on the CPU; it uses the same `corruptions.py`
+and `health.py` as the offline tools, on 256x704 frames. It does not run BEVFusion live.
+
+**Prerequisites:** Windows 10/11, Python 3.9 or newer on the PATH (tested with 3.12), and one or two USB cameras. It
+was tested with the laptop's built-in webcam plus an EMEET SmartCam C960. Close the EMEET software, Teams, Zoom and the
+Camera app first, because they can hold the camera.
 
 ```
-scripts\run_demo.bat          # or: powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1
-python tools/live_demo.py --selftest    # headless check, no camera needed
+git clone <this repo> && cd bevfusion-robustness-trust
+scripts\run_demo.bat --selftest       # no camera needed; prints SELFTEST PASS
+scripts\run_demo.bat --preflight      # READY / NOT READY, with a fix for every failure
+scripts\run_demo.bat                  # the demo (records demo_out.mp4); or run_demo.ps1 with PowerShell
 ```
 
-Keys, camera notes, the pre-demo checklist and a 90-second script are in [docs/DEMO.md](docs/DEMO.md). An optional,
+The first run creates a virtual environment in `%LOCALAPPDATA%\bevfusion-demo-venv` and installs `requirements.txt`
+(about a minute). The launcher finds the laptop webcam and the EMEET by capability, not by index, and prints which is
+which; if one is missing its panel becomes a labelled virtual source. Optional local camera settings go in
+`configs/demo_cameras.local.json` (git-ignored). Try it with no camera at all:
+`%LOCALAPPDATA%\bevfusion-demo-venv\Scripts\python.exe tools\live_demo.py --synthetic 2 --scenario scenarios\demo_full.json`
+(after the first launcher run has created that venv).
+
+**Keys:** `f` fog, `d` dark, `g` glare, `b` blur, `x` drop camera, `0` clear, `1`-`5` severity (`+`/`-` step it),
+`TAB` choose camera 1 / camera 2 / all, `F` (capital) or `m` monitor fixes on/off, `r` record, `s` screenshot,
+`h` key map, `q` or `ESC` quit. Keep Caps Lock off, and quit with `q` so the mp4 is finalized.
+
+**What the overlay means:** each camera panel shows its health (0-1) and the rules that fired, and is tagged
+`REAL CAMERA`, `INJECTED: <corruption> (severity n)` or `NO SIGNAL`. The banner shows scene trust
+= 0.6 x mean camera health + 0.4 x detection consistency, TRUSTED at 0.5 and above. There is no detector in the demo,
+so consistency is fixed at 1.0 and the banner flips to UNTRUSTED only when mean health falls below about 0.17; watch
+the per-camera health bars, they move first. All thresholds are **uncalibrated**, so live numbers are not results.
+
+Keys, camera notes, the demo-day checklist and a 90-second script are in [docs/DEMO.md](docs/DEMO.md). An optional,
 untested ROS 2 route is in [docs/DEMO_ROS2.md](docs/DEMO_ROS2.md).
+
+## Status
+
+**Done and tested**
+- Fault injector, rule-based trust monitor and the three optional monitor fixes (glare, haze, worst-camera cap; off by default).
+- 172 unit tests that need no ROS, GPU or camera (`pytest tests/`).
+- Live demo, tested with real cameras (laptop webcam plus EMEET on Windows): headless and windowed runs at about 28-30 FPS,
+  3-minute runs with no crashes, mp4 and mjpg recording read back, a no-camera mode, and a self-test and preflight.
+  Details and numbers: [docs/DEMO.md](docs/DEMO.md) and [docs/demo_selftest_report.md](docs/demo_selftest_report.md).
+
+**Not done**
+- Threshold calibration on real frames (the monitor and fix thresholds are placeholders).
+- Validation of the monitor against detection accuracy on the full set.
+- A live run of the ROS 2 pipeline, and live BEVFusion inside the demo (future work).
+- The physical demo checks: covering a lens, aiming at a bright window, and unplugging a camera (software stand-ins only).
 
 ## ROS 2 live pipeline (optional, for the demo)
 
