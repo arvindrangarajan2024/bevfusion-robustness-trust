@@ -13,12 +13,16 @@ if (-not (Test-Path $py)) {
     python -m venv $venv
     if ($LASTEXITCODE -ne 0) { py -3 -m venv $venv }
 }
+# Python and pip write to stderr (a failed import traceback, pip notices). Windows PowerShell 5.1 turns that into a
+# terminating error under "Stop", so relax it for these native commands only.
+$ErrorActionPreference = "Continue"
 & $py -c "import cv2, numpy, yaml" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[demo] installing requirements.txt"
     & $py -m pip install -r requirements.txt
-    if ($LASTEXITCODE -ne 0) { Write-Error "pip install failed"; exit 1 }
+    if ($LASTEXITCODE -ne 0) { Write-Host "pip install failed"; exit 1 }
 }
+$ErrorActionPreference = "Stop"
 if ($env:DEMO_CAMS) {
     & $py tools\live_demo.py --cams @($env:DEMO_CAMS -split "\s+" | Where-Object { $_ }) --record demo_out.mp4 @args
 } else {
