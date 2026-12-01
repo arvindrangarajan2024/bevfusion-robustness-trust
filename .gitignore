@@ -33,3 +33,9 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# Live demo output
+demo_out*.mp4
+demo_out*.avi
+demo_log*.csv
+demo_shots/
