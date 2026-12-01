@@ -191,6 +191,16 @@ class CameraSource(FrameSource):
         if cap is not None:
             cap.release()
 
+    def wait_ready(self, timeout: float = 4.0) -> bool:
+        """Block until the first frame arrives (cameras take a second to open) or the timeout passes."""
+        end = time.time() + timeout
+        while time.time() < end:
+            with self._lock:
+                if self._frame is not None:
+                    return True
+            time.sleep(0.05)
+        return False
+
     def read(self):
         with self._lock:
             if self._frame is None or time.time() - self._ts > STALE_S:
@@ -538,6 +548,9 @@ def build_sources(args) -> list[FrameSource]:
 def run(args, sources: list[FrameSource] | None = None) -> int:
     cfg_off, cfg_on = load_cfgs()
     sources = sources or build_sources(args)
+    for s in sources:
+        if isinstance(s, CameraSource) and not s.wait_ready():
+            print(f"{s.label}: no frames after 4 s ({s.info}); it will show NO SIGNAL until it appears", flush=True)
     labels = [s.label for s in sources]
     state = DemoState(n_cams=len(sources), fixes=args.fixes)
     scale = args.scale
@@ -572,7 +585,13 @@ def run(args, sources: list[FrameSource] | None = None) -> int:
             n += 1
             action = None
             if not args.headless:
-                cv2.imshow(WINDOW, canvas)
+                try:
+                    cv2.imshow(WINDOW, canvas)
+                except cv2.error as e:
+                    print("cannot open a window: this OpenCV build has no GUI (opencv-python-headless wins over "
+                          "opencv-python). Fix: pip uninstall -y opencv-python-headless opencv-python && "
+                          "pip install opencv-python==4.11.0.86", e, flush=True)
+                    return 1
                 shown = True
                 action = handle_key(state, cv2.waitKey(1))
                 if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
