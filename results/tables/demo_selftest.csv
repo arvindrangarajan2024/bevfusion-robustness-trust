@@ -1,0 +1,35 @@
+source,check,claim,expected,observed,status
+synthetic,frame count,scenario runs for its full duration at 30 fps,2700 frames,2700 frames,PASS
+synthetic,clean,clean frames: scene TRUSTED,0% UNTRUSTED,0.0% UNTRUSTED over 450 frames,PASS
+synthetic,dark5,"dark severity 5, both cameras corrupted: scene UNTRUSTED",100% UNTRUSTED,"100% UNTRUSTED, scene trust mean 0.42, camera health 0.03/0.03",PASS
+synthetic,blur5,"blur severity 5, both cameras corrupted: scene UNTRUSTED",100% UNTRUSTED,"100% UNTRUSTED, scene trust mean 0.43, camera health 0.04/0.04",PASS
+synthetic,glare5_off,glare severity 5 (fixes off): never UNTRUSTED,0% UNTRUSTED,"0% UNTRUSTED, camera health 1.00",PASS
+synthetic,glare5_on,glare severity 5 with fixes on (reported),-,"93% UNTRUSTED, camera health 0.24, glare rule fired 100%",INFO
+synthetic,fog_trend,fog: UNTRUSTED more often at higher severity (fixes off),% rises from severity 3 to 5,UNTRUSTED % at sev 3/4/5 = 0/0/0,FAIL
+synthetic,fog_trend_on,fog: same trend with fixes on (reported),-,UNTRUSTED % at sev 3/4/5 = 0/0/0,INFO
+synthetic,fog_fixes,fog: fixes on UNTRUSTED at least as often as off,on >= off at each severity,off 0/0/0 vs on 0/0/0,PASS
+synthetic,drop_cam2_off,drop camera 2 (off): dead_camera fires on camera 2 only,"camera 2 100%, camera 1 0%","camera 2 100%, camera 1 0%; scene 0% UNTRUSTED, trust mean 0.70",PASS
+synthetic,drop_cam2_on,drop camera 2 (on): dead_camera fires on camera 2 only,"camera 2 100%, camera 1 0%","camera 2 100%, camera 1 0%; scene 100% UNTRUSTED, trust mean 0.30",PASS
+synthetic,cam2_dark5_off_cameras,"corrupt only camera 2 (off): camera 1 stays healthy, camera 2 drops",camera 1 within 0.10 of its clean mean (1.00); camera 2 at least 0.30 below camera 1,"camera 1 1.00, camera 2 0.03",PASS
+synthetic,cam2_dark5_off_scene,"corrupt only camera 2: what the scene does (fixes off, reported)",-,"0% UNTRUSTED, scene trust mean 0.71",INFO
+synthetic,cam2_dark5_on_cameras,"corrupt only camera 2 (on): camera 1 stays healthy, camera 2 drops",camera 1 within 0.10 of its clean mean (1.00); camera 2 at least 0.30 below camera 1,"camera 1 1.00, camera 2 0.00",PASS
+synthetic,cam2_dark5_on_scene,"corrupt only camera 2: what the scene does (fixes on, reported)",-,"100% UNTRUSTED, scene trust mean 0.30",INFO
+synthetic,monitor_time,"monitor fits the 30 fps frame budget (2 cameras, CPU)",median < 33 ms,"median 12.7 ms, p95 22.6 ms per frame (both cameras + scene trust)",PASS
+synthetic,loop_fps,"headless loop rate (process + render + record, no window, no pacing)",>= 25 FPS,23 FPS,FAIL
+nuscenes,frame count,scenario runs for its full duration at 30 fps,2700 frames,2700 frames,PASS
+nuscenes,clean,clean frames: scene TRUSTED,0% UNTRUSTED,0.0% UNTRUSTED over 450 frames,PASS
+nuscenes,dark5,"dark severity 5, both cameras corrupted: scene UNTRUSTED",100% UNTRUSTED,"100% UNTRUSTED, scene trust mean 0.42, camera health 0.03/0.03",PASS
+nuscenes,blur5,"blur severity 5, both cameras corrupted: scene UNTRUSTED",100% UNTRUSTED,"100% UNTRUSTED, scene trust mean 0.42, camera health 0.03/0.04",PASS
+nuscenes,glare5_off,glare severity 5 (fixes off): never UNTRUSTED,0% UNTRUSTED,"0% UNTRUSTED, camera health 1.00",PASS
+nuscenes,glare5_on,glare severity 5 with fixes on (reported),-,"14% UNTRUSTED, camera health 0.37, glare rule fired 98%",INFO
+nuscenes,fog_trend,fog: UNTRUSTED more often at higher severity (fixes off),% rises from severity 3 to 5,UNTRUSTED % at sev 3/4/5 = 0/0/0,FAIL
+nuscenes,fog_trend_on,fog: same trend with fixes on (reported),-,UNTRUSTED % at sev 3/4/5 = 0/8/30,INFO
+nuscenes,fog_fixes,fog: fixes on UNTRUSTED at least as often as off,on >= off at each severity,off 0/0/0 vs on 0/8/30,PASS
+nuscenes,drop_cam2_off,drop camera 2 (off): dead_camera fires on camera 2 only,"camera 2 100%, camera 1 0%","camera 2 100%, camera 1 0%; scene 0% UNTRUSTED, trust mean 0.70",PASS
+nuscenes,drop_cam2_on,drop camera 2 (on): dead_camera fires on camera 2 only,"camera 2 100%, camera 1 0%","camera 2 100%, camera 1 0%; scene 100% UNTRUSTED, trust mean 0.30",PASS
+nuscenes,cam2_dark5_off_cameras,"corrupt only camera 2 (off): camera 1 stays healthy, camera 2 drops",camera 1 within 0.10 of its clean mean (0.99); camera 2 at least 0.30 below camera 1,"camera 1 1.00, camera 2 0.03",PASS
+nuscenes,cam2_dark5_off_scene,"corrupt only camera 2: what the scene does (fixes off, reported)",-,"0% UNTRUSTED, scene trust mean 0.71",INFO
+nuscenes,cam2_dark5_on_cameras,"corrupt only camera 2 (on): camera 1 stays healthy, camera 2 drops",camera 1 within 0.10 of its clean mean (0.99); camera 2 at least 0.30 below camera 1,"camera 1 0.88, camera 2 0.00",FAIL
+nuscenes,cam2_dark5_on_scene,"corrupt only camera 2: what the scene does (fixes on, reported)",-,"100% UNTRUSTED, scene trust mean 0.30",INFO
+nuscenes,monitor_time,"monitor fits the 30 fps frame budget (2 cameras, CPU)",median < 33 ms,"median 14.4 ms, p95 21.9 ms per frame (both cameras + scene trust)",PASS
+nuscenes,loop_fps,"headless loop rate (process + render + record, no window, no pacing)",>= 25 FPS,31 FPS,PASS

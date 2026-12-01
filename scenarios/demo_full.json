@@ -1,0 +1,28 @@
+{
+  "name": "demo_full",
+  "duration": 90,
+  "events": [
+    {"t": 0,  "key": "0", "target": "all", "fixes": false, "phase": "clean"},
+    {"t": 6,  "key": "d", "severity": 2, "phase": "dark2"},
+    {"t": 12, "severity": 5, "phase": "dark5"},
+    {"t": 18, "key": "0", "phase": "clear1"},
+    {"t": 19, "key": "b", "severity": 3, "phase": "blur3"},
+    {"t": 22, "severity": 5, "phase": "blur5"},
+    {"t": 25, "key": "0", "phase": "clear2"},
+    {"t": 26, "key": "f", "severity": 3, "phase": "fog3_off"},
+    {"t": 30, "severity": 4, "phase": "fog4_off"},
+    {"t": 34, "severity": 5, "phase": "fog5_off"},
+    {"t": 38, "fixes": true, "severity": 3, "phase": "fog3_on"},
+    {"t": 42, "severity": 4, "phase": "fog4_on"},
+    {"t": 46, "severity": 5, "phase": "fog5_on"},
+    {"t": 50, "key": "g", "severity": 5, "fixes": false, "phase": "glare5_off"},
+    {"t": 55, "fixes": true, "phase": "glare5_on"},
+    {"t": 60, "key": "0", "fixes": false, "phase": "clear3"},
+    {"t": 61, "key": "x", "target": 2, "phase": "drop_cam2_off"},
+    {"t": 67, "fixes": true, "phase": "drop_cam2_on"},
+    {"t": 72, "key": "0", "fixes": false, "target": "all", "phase": "clear4"},
+    {"t": 73, "key": "d", "target": 2, "severity": 5, "phase": "cam2_dark5_off"},
+    {"t": 79, "fixes": true, "phase": "cam2_dark5_on"},
+    {"t": 85, "key": "0", "target": "all", "fixes": false, "phase": "end"}
+  ]
+}

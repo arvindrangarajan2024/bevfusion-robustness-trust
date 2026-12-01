@@ -1,7 +1,7 @@
 # Lightweight deps for tests, attacks and evaluation scripts.
 # BEVFusion's own deps (torch, mmcv, mmdet3d, ...) are installed by scripts/setup_env.sh.
 numpy>=1.23,<2
-opencv-python-headless>=4.7
+opencv-python==4.11.0.86
 pyyaml>=6.0
 matplotlib>=3.7
 pandas>=2.0
