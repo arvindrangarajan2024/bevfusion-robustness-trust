@@ -14,8 +14,8 @@ synthetic,cam2_dark5_off_cameras,"corrupt only camera 2 (off): camera 1 stays he
 synthetic,cam2_dark5_off_scene,"corrupt only camera 2: what the scene does (fixes off, reported)",-,"0% UNTRUSTED, scene trust mean 0.71",INFO
 synthetic,cam2_dark5_on_cameras,"corrupt only camera 2 (on): camera 1 stays healthy, camera 2 drops",camera 1 within 0.10 of its clean mean (1.00); camera 2 at least 0.30 below camera 1,"camera 1 1.00, camera 2 0.00",PASS
 synthetic,cam2_dark5_on_scene,"corrupt only camera 2: what the scene does (fixes on, reported)",-,"100% UNTRUSTED, scene trust mean 0.30",INFO
-synthetic,monitor_time,"monitor fits the 30 fps frame budget (2 cameras, CPU)",median < 33 ms,"median 12.0 ms, p95 22.0 ms per frame (both cameras + scene trust)",PASS
-synthetic,loop_fps,"headless loop rate (process + render + record, no window, no pacing)",>= 25 FPS,24 FPS,FAIL
+synthetic,monitor_time,"monitor fits the 30 fps frame budget (2 cameras, CPU)",median < 33 ms,"median 12.7 ms, p95 22.6 ms per frame (both cameras + scene trust)",PASS
+synthetic,loop_fps,"headless loop rate (process + render + record, no window, no pacing)",>= 25 FPS,23 FPS,FAIL
 nuscenes,frame count,scenario runs for its full duration at 30 fps,2700 frames,2700 frames,PASS
 nuscenes,clean,clean frames: scene TRUSTED,0% UNTRUSTED,0.0% UNTRUSTED over 450 frames,PASS
 nuscenes,dark5,"dark severity 5, both cameras corrupted: scene UNTRUSTED",100% UNTRUSTED,"100% UNTRUSTED, scene trust mean 0.42, camera health 0.03/0.03",PASS
@@ -31,5 +31,5 @@ nuscenes,cam2_dark5_off_cameras,"corrupt only camera 2 (off): camera 1 stays hea
 nuscenes,cam2_dark5_off_scene,"corrupt only camera 2: what the scene does (fixes off, reported)",-,"0% UNTRUSTED, scene trust mean 0.71",INFO
 nuscenes,cam2_dark5_on_cameras,"corrupt only camera 2 (on): camera 1 stays healthy, camera 2 drops",camera 1 within 0.10 of its clean mean (0.99); camera 2 at least 0.30 below camera 1,"camera 1 0.88, camera 2 0.00",FAIL
 nuscenes,cam2_dark5_on_scene,"corrupt only camera 2: what the scene does (fixes on, reported)",-,"100% UNTRUSTED, scene trust mean 0.30",INFO
-nuscenes,monitor_time,"monitor fits the 30 fps frame budget (2 cameras, CPU)",median < 33 ms,"median 12.3 ms, p95 19.7 ms per frame (both cameras + scene trust)",PASS
-nuscenes,loop_fps,"headless loop rate (process + render + record, no window, no pacing)",>= 25 FPS,33 FPS,PASS
+nuscenes,monitor_time,"monitor fits the 30 fps frame budget (2 cameras, CPU)",median < 33 ms,"median 14.4 ms, p95 21.9 ms per frame (both cameras + scene trust)",PASS
+nuscenes,loop_fps,"headless loop rate (process + render + record, no window, no pacing)",>= 25 FPS,31 FPS,PASS
