@@ -390,7 +390,7 @@ def render(scene: SceneResult, state: DemoState, stats: dict, scale: float = 1.2
     if state.show_help:
         overlay = canvas.copy()
         cv2.rectangle(overlay, (20, banner_h + 10), (pw - 20, banner_h + 20 + 38 * len(HELP_LINES)), BLACK, -1)
-        canvas = cv2.addWeighted(overlay, 0.82, canvas, 0.18, 0)
+        canvas = cv2.addWeighted(overlay, 0.92, canvas, 0.08, 0)
         for j, line in enumerate(HELP_LINES):
             put_text(canvas, line, (34, banner_h + 44 + 38 * j), 0.62 * f, WHITE if j else AMBER, 1 if j else 2)
     return canvas
