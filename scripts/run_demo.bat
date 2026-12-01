@@ -1,5 +1,7 @@
 @echo off
-rem One-command live demo: webcam + one USB camera, records demo_out.mp4.
+rem One-command live demo: laptop webcam + EMEET, records demo_out.mp4.
+rem Cameras are identified automatically (by capability, so a swapped USB index is fine) and use
+rem configs\demo_cameras.local.json when it exists. To force plain indices instead: set DEMO_CAMS=0 1
 rem The venv lives outside OneDrive (%LOCALAPPDATA%) so its files are not synced. Override with DEMO_VENV.
 setlocal
 cd /d "%~dp0.."
@@ -13,5 +15,9 @@ if not exist "%VPY%" (
   echo [demo] installing requirements.txt
   "%VPY%" -m pip install -r requirements.txt
 )
-"%VPY%" tools\live_demo.py --cams 0 1 --record demo_out.mp4 %*
+if defined DEMO_CAMS (
+  "%VPY%" tools\live_demo.py --cams %DEMO_CAMS% --record demo_out.mp4 %*
+) else (
+  "%VPY%" tools\live_demo.py --auto-cams --record demo_out.mp4 %*
+)
 exit /b %errorlevel%
