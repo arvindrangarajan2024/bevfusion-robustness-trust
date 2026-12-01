@@ -187,7 +187,7 @@ def test_bad_scenario_file_exits_with_code_2(tmp_path, capsys):
 def test_plain_words_for_every_rule():
     assert ld.flag_words([]) == "none"
     for rule in ("too_dark", "overexposed", "blurry", "low_contrast", "dead_camera", "glare", "haze"):
-        assert ld.FLAG_WORDS[rule] != rule
+        assert ld.FLAG_WORDS[rule] and "_" not in ld.FLAG_WORDS[rule]      # words, not identifiers
     assert ld.flag_words(["blurry", "low_contrast"]).startswith("blurry")
 
 
@@ -412,3 +412,27 @@ def test_window_close_ends_the_run(tmp_path, monkeypatch):
     code = ld.run(ld.parse_args(["--fps", "60", "--max-frames", "400", "--record", str(out), "--screen", "1280x720"]),
                   sources=[ListSource([frame])], stats_out=stats)
     assert code == 0 and 14 <= stats["frames"] < 60 and ld.verify_video(str(out))[0]
+
+
+def test_wrap_text_uses_two_lines_instead_of_shrinking_to_unreadable():
+    canvas = np.zeros((120, 400, 3), np.uint8)
+    ld.wrap_text(canvas, "Rules fired: too dark, blurry, low contrast, haze, glare (blown-out)", (6, 30), 388, 0.8, 40)
+    rows = np.where(canvas.any(axis=(1, 2)))[0]
+    assert rows.max() > 45                                    # a second line was used
+    assert np.where(canvas.any(axis=(0, 2)))[0].max() < 399   # and nothing runs off the right edge
+
+
+def test_long_camera_label_is_truncated(cfgs):
+    img = ld.SceneSource(0).read()
+    state = ld.DemoState(n_cams=1)
+    scene = ld.process([img], ["VIDEO " + "x" * 80], state, *cfgs)
+    assert ld.render(scene, state, {}, 1.0).shape[1] == 704
+
+
+def test_rec_timer_follows_the_clock_it_is_given(tmp_path):
+    rec = ld.Recorder(str(tmp_path / "t.mp4"), (160, 90), 30.0)
+    frame = np.zeros((90, 160, 3), np.uint8)
+    rec.write(frame, 5.0)
+    rec.write(frame, 6.0)
+    assert rec.elapsed(6.0) == 1.0 and rec.elapsed(5.0) == 0.0
+    rec.close()

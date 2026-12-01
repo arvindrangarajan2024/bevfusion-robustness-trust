@@ -469,9 +469,9 @@ def process(frames: list, labels: list, state: DemoState, cfg_off: dict, cfg_on:
 FONT = cv2.FONT_HERSHEY_DUPLEX
 BASE_BANNER, BASE_FOOT = 132, 84    # banner / footer heights at scale 1.0 (a camera panel is 256 px tall)
 FLAG_WORDS = {
-    "too_dark": "too dark", "overexposed": "overexposed (too bright)", "blurry": "blurry (low sharpness)",
-    "low_contrast": "low contrast (fog-like)", "dead_camera": "camera dead (black frame)",
-    "glare": "glare (blown-out pixels)", "haze": "haze (low contrast)",
+    "too_dark": "too dark", "overexposed": "overexposed (too bright)", "blurry": "blurry",
+    "low_contrast": "low contrast", "dead_camera": "camera dead (black frame)",
+    "glare": "glare (blown-out)", "haze": "haze",
 }
 
 
@@ -517,7 +517,7 @@ def text_width(text: str, scale: float, thick: int) -> int:
     return cv2.getTextSize(text, FONT, scale, thick)[0][0]
 
 
-def fit_text(img, text, org, max_w, scale, color=WHITE, thick=2, min_scale=0.3):
+def fit_text(img, text, org, max_w, scale, color=WHITE, thick=2, min_scale=0.45):
     """put_text, shrinking the font until the text fits in max_w pixels (so nothing is clipped)."""
     key = (text, max_w, round(scale, 3), thick, min_scale)
     fitted = _FIT_CACHE.get(key)
@@ -529,6 +529,27 @@ def fit_text(img, text, org, max_w, scale, color=WHITE, thick=2, min_scale=0.3):
             _FIT_CACHE.clear()
         _FIT_CACHE[key] = fitted
     put_text(img, text, org, fitted, color, thick)
+
+
+def wrap_text(img, text, org, max_w, scale, line_h, color=WHITE, thick=2, max_lines=2, min_scale=0.55):
+    """Draw comma-separated text on up to `max_lines` lines, shrinking only down to min_scale (never to unreadable)."""
+    parts = text.split(", ")
+    sc = scale
+    while True:
+        lines, cur = [], ""
+        for part in parts:
+            trial = part if not cur else cur + ", " + part
+            if cur and text_width(trial, sc, thick) > max_w:
+                lines.append(cur + ",")
+                cur = part
+            else:
+                cur = trial
+        lines.append(cur)
+        if len(lines) <= max_lines or sc <= min_scale:
+            break
+        sc -= 0.05
+    for i, ln in enumerate(lines[:max_lines]):
+        put_text(img, ln, (org[0], org[1] + i * line_h), sc, color, thick)
 
 
 def health_color(score: float):
@@ -601,28 +622,28 @@ def render(scene: SceneResult, state: DemoState, stats: dict, scale: float = 1.2
     put_text(canvas, "0.5 = UNTRUSTED below this line", (gx(0.5) + S(8), ly), 0.5 * s, WHITE, 1)
     put_text(canvas, "1.0", (gx1 - text_width("1.0", 0.5 * s, 1), ly), 0.5 * s, WHITE, 1)
     fit_text(canvas, "scene trust = 0.6 x mean camera health + 0.4 x consistency", (S(14), S(110)), W - S(28),
-             0.55 * s, (235, 235, 235), 1)
-    fit_text(canvas, "consistency fixed at 1.0 (no detector), so the banner flips only if mean health < 0.17",
-             (S(14), S(127)), W - S(28), 0.55 * s, (235, 235, 235), 1)
+             0.6 * s, (240, 240, 240), 1)
+    fit_text(canvas, "consistency fixed 1.0 (no detector): flips only if mean health < 0.17",
+             (S(14), S(127)), W - S(28), 0.6 * s, (240, 240, 240), 1)
 
     # ---- camera panels
     for i, c in enumerate(scene.cams):
         y0 = BH + i * PH
         panel = cv2.resize(c.image, (W, PH), interpolation=cv2.INTER_LINEAR) if c.signal \
             else np.full((PH, W, 3), 40, np.uint8)
-        for r0, r1 in ((0, S(138)), (PH - S(46), PH)):                              # darken behind the text
+        for r0, r1 in ((0, S(160)), (PH - S(46), PH)):                              # darken behind the text
             panel[r0:r1] = cv2.convertScaleAbs(panel[r0:r1], alpha=0.4)
         col = health_color(c.score)
         cv2.rectangle(panel, (0, 0), (W - 1, PH - 1), col, S(6))
-        fit_text(panel, f"CAMERA {i + 1}  ({c.label})", (S(16), S(28)), W - S(32), 0.75 * s, WHITE, S(2))
+        fit_text(panel, f"CAMERA {i + 1}  ({c.label if len(c.label) <= 34 else c.label[:31] + '...'})", (S(16), S(28)), W - S(32), 0.75 * s, WHITE, S(2))
         put_text(panel, "HEALTH", (S(16), S(76)), 0.7 * s, WHITE, S(2))
         put_text(panel, f"{c.score:.2f}", (S(120), S(78)), 1.3 * s, col, S(3))
         bx0, bx1, by0, by1 = S(270), W - S(24), S(48), S(82)
         cv2.rectangle(panel, (bx0, by0), (bx1, by1), (20, 20, 20), -1)
         cv2.rectangle(panel, (bx0, by0), (bx0 + max(2, int((bx1 - bx0) * min(max(c.score, 0.0), 1.0))), by1), col, -1)
         cv2.rectangle(panel, (bx0, by0), (bx1, by1), WHITE, S(2))
-        fit_text(panel, "Rules fired: " + flag_words(c.flags), (S(16), S(118)), W - S(32), 0.8 * s,
-                 AMBER if c.flags else (215, 215, 215), S(2))
+        wrap_text(panel, "Rules fired: " + flag_words(c.flags), (S(16), S(120)), W - S(32), 0.8 * s, S(30),
+                  AMBER if c.flags else (215, 215, 215), S(2))
         if not c.signal:
             msg = "NO SIGNAL"
             put_text(panel, msg, ((W - text_width(msg, 1.8 * s, S(3))) // 2, PH // 2 + S(40)), 1.8 * s, RED, S(3))
@@ -957,7 +978,7 @@ def run(args, sources: list[FrameSource] | None = None, on_frame=None, stats_out
                 actions += [scenario.apply(ev, state) for ev in scenario.due(t_sc)]
             scene = process([safe_read(s) for s in sources], labels, state, cfg_off, cfg_on)
             stats = {"fps": args.fps if virtual else fps, "recording": rec.recording,
-                     "rec_s": rec.rec.elapsed() if rec.rec else 0.0}
+                     "rec_s": rec.rec.elapsed(n / args.fps if virtual else None) if rec.rec else 0.0}
             if scenario:
                 stats["scenario"] = f"{scenario.name} {t_sc:.0f}/{scenario.duration:.0f}s" + \
                     (f" {scenario.phase}" if scenario.phase else "")
