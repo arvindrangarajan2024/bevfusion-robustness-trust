@@ -90,7 +90,7 @@ and OpenCV on CPU (Windows-friendly); it uses the same `corruptions.py` and `hea
 256x704 frames. Thresholds are uncalibrated.
 
 ```
-scriptsun_demo.bat          # or: powershell -ExecutionPolicy Bypass -File scriptsun_demo.ps1
+scripts\run_demo.bat          # or: powershell -ExecutionPolicy Bypass -File scripts\run_demo.ps1
 python tools/live_demo.py --selftest    # headless check, no camera needed
 ```
 
