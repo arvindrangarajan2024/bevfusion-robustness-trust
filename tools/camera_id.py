@@ -92,7 +92,9 @@ def classify(probes: dict, names: list | None = None, laptop_index: int | None =
     opened = sorted(i for i, p in probes.items() if p.opens)
     name_says_emeet = any("emeet" in n.lower() for n in (names or []))
 
-    if emeet_index is not None:
+    if emeet_index is not None and emeet_index < 0:
+        sel.notes.append("EMEET hidden by --emeet-index -1 (treated as absent)")
+    elif emeet_index is not None:
         sel.emeet = emeet_index
         sel.notes.append(f"EMEET index {emeet_index} given by --emeet-index")
     else:
@@ -110,7 +112,9 @@ def classify(probes: dict, names: list | None = None, laptop_index: int | None =
         else:
             sel.notes.append("no camera accepted MJPG 1920x1080 and Windows lists no EMEET: EMEET not found")
 
-    if laptop_index is not None:
+    if laptop_index is not None and laptop_index < 0:
+        sel.notes.append("laptop webcam hidden by --laptop-index -1 (treated as absent)")
+    elif laptop_index is not None:
         sel.laptop = laptop_index
         sel.notes.append(f"laptop webcam index {laptop_index} given by --laptop-index")
     else:

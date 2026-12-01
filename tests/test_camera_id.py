@@ -181,3 +181,10 @@ def test_open_camera_tries_requested_format_then_mjpg(monkeypatch):
     r = ld.open_camera(0, (1280, 720), [("DSHOW", 0)], fourcc="YUY2")
     assert r is not None and r[1] == (1280, 720)
     assert seen[0] == ld.cv2.VideoWriter_fourcc(*"YUY2") and seen[-1] == ld.cv2.VideoWriter_fourcc(*"MJPG")
+
+
+def test_minus_one_hides_a_camera_so_the_fallback_can_be_tested_with_hardware():
+    sel = cid.classify({0: P(0, LAPTOP_ONLY), 1: P(1, HD)}, None, emeet_index=-1)
+    assert sel.emeet is None and sel.laptop == 0 and any("hidden" in n for n in sel.notes)
+    sel = cid.classify({0: P(0, LAPTOP_ONLY), 1: P(1, HD)}, None, laptop_index=-1)
+    assert sel.laptop is None and sel.emeet == 1

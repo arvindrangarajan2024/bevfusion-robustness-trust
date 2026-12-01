@@ -1293,8 +1293,8 @@ def parse_args(argv=None):
     p.add_argument("--cams", type=int, nargs="+", help="camera indices, e.g. --cams 0 1")
     p.add_argument("--auto-cams", action="store_true", help="find the laptop webcam and the EMEET by capability (survives "
                    "index swaps), print which is which; a missing camera becomes a labelled virtual source")
-    p.add_argument("--laptop-index", type=int, default=None, help="with --auto-cams: force the laptop webcam index")
-    p.add_argument("--emeet-index", type=int, default=None, help="with --auto-cams: force the EMEET index")
+    p.add_argument("--laptop-index", type=int, default=None, help="with --auto-cams: force the laptop webcam index (-1 = pretend it is absent)")
+    p.add_argument("--emeet-index", type=int, default=None, help="with --auto-cams: force the EMEET index (-1 = pretend it is absent, tests the fallback)")
     p.add_argument("--cam-config", default=None, help="camera settings JSON (default configs/demo_cameras.local.json if present)")
     p.add_argument("--video", action="append", help="video file (repeat for a second panel; the same clip twice "
                                                     "starts the second panel half way in)")
