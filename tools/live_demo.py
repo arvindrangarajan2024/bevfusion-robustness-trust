@@ -41,6 +41,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 for _pkg in ("fault_injector", "trust_monitor"):
     sys.path.insert(0, str(ROOT / "ros2_ws" / "src" / _pkg))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import camera_id  # noqa: E402
 from fault_injector import corruptions  # noqa: E402
 from trust_monitor import health  # noqa: E402
 
@@ -119,28 +121,36 @@ def default_backend() -> int:
     return cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
 
 
-def open_camera(index: int, size=(1280, 720), backends=None):
-    """Try the requested size, then 640x480. MJPG is requested first (needed for 720p+ over USB 2).
-    Returns (capture, (w, h), backend_name) or None."""
+def open_camera(index: int, size=(1280, 720), backends=None, fourcc: str | None = "MJPG"):
+    """Try the requested size, then 640x480. MJPG is requested by default (needed for 720p+ over USB 2); pass
+    fourcc="YUY2" for a camera that only does raw video (the laptop webcam), or None to leave the format alone.
+    If a non-MJPG format gives no frames, MJPG is tried next. Returns (capture, (w, h), backend_name) or None."""
     if backends is None:
         backends = [("DSHOW", cv2.CAP_DSHOW), ("MSMF", cv2.CAP_MSMF)] if sys.platform == "win32" \
             else [("ANY", cv2.CAP_ANY)]
     sizes = [tuple(size)] + ([(640, 480)] if tuple(size) != (640, 480) else [])
+    fcs = [fourcc] + (["MJPG"] if fourcc not in (None, "MJPG") else [])
     for bname, backend in backends:
-        for w, h in sizes:
-            cap = cv2.VideoCapture(index, backend)
-            if not cap.isOpened():
+        gone = False
+        for fc in fcs:
+            for w, h in sizes:
+                cap = cv2.VideoCapture(index, backend)
+                if not cap.isOpened():
+                    cap.release()
+                    gone = True                     # this backend cannot open the index at all
+                    break
+                if fc:
+                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fc))
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                for _ in range(15):                 # the first frames are often black or empty
+                    ok, frame = cap.read()
+                    if ok and frame is not None and frame.size:
+                        return cap, (frame.shape[1], frame.shape[0]), bname
                 cap.release()
-                break                               # this backend cannot open the index at all
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            for _ in range(15):                     # the first frames are often black or empty
-                ok, frame = cap.read()
-                if ok and frame is not None and frame.size:
-                    return cap, (frame.shape[1], frame.shape[0]), bname
-            cap.release()
+            if gone:
+                break
     return None
 
 
@@ -150,9 +160,10 @@ class CameraSource(FrameSource):
     If the camera cannot be opened, or stops delivering frames for STALE_S seconds, read() returns None
     (NO SIGNAL) and the thread keeps trying to reopen it every 2 s."""
 
-    def __init__(self, index: int, size=(1280, 720), backends=None, start: bool = True):
-        self.index, self.size, self.backends = index, size, backends
-        self.label = f"CAM {index}"
+    def __init__(self, index: int, size=(1280, 720), backends=None, start: bool = True, fourcc: str | None = "MJPG",
+                 label: str | None = None):
+        self.index, self.size, self.backends, self.fourcc = index, size, backends, fourcc
+        self.label = label or f"CAM {index}"
         self._frame, self._ts, self._lock = None, 0.0, threading.Lock()
         self._stop = threading.Event()
         self.info = "not opened"
@@ -170,7 +181,7 @@ class CameraSource(FrameSource):
                         time.sleep(0.05)
                         continue
                     last_try = time.time()
-                    opened = open_camera(self.index, self.size, self.backends)
+                    opened = open_camera(self.index, self.size, self.backends, self.fourcc)
                     if opened is None:
                         self.info = "cannot open"
                         continue
@@ -651,6 +662,8 @@ def render(scene: SceneResult, state: DemoState, stats: dict, scale: float = 1.2
         elif c.applied:
             tag = f"INJECTED: {c.applied}" + ("" if c.applied == "drop" else f" (severity {c.severity})")
             tcol = ORANGE
+        elif is_virtual_label(c.label):
+            tag, tcol = "VIRTUAL SOURCE (not a live camera)", AMBER
         else:
             tag, tcol = "REAL CAMERA", GREEN
         fit_text(panel, tag, (S(16), PH - S(14)), W - S(32), 0.95 * s, tcol, S(2))
@@ -899,11 +912,64 @@ def list_cams(size=(1280, 720)) -> list[tuple[int, str]]:
     return out
 
 
+def is_virtual_label(label: str) -> bool:
+    """Panels fed by a video file, an image folder or a synthetic scene must not claim to be a REAL CAMERA."""
+    return label.upper().startswith(("VIRTUAL", "VIDEO ", "IMAGES ", "SYNTHETIC"))
+
+
+CONFIG_LOCAL = ROOT / "configs" / "demo_cameras.local.json"
+ROLE_NAMES = (("laptop", "LAPTOP WEBCAM"), ("emeet", "EMEET C960"))
+
+
+def backends_for(name: str):
+    if sys.platform != "win32":
+        return None
+    order = [("DSHOW", cv2.CAP_DSHOW), ("MSMF", cv2.CAP_MSMF)]
+    return sorted(order, key=lambda b: b[0] != name)
+
+
+def build_auto_sources(args, threaded: bool = True, identify_fn=None) -> list[FrameSource]:
+    """Identify the laptop webcam and the EMEET by capability (not by index), print which index is which, and open
+    them with their own formats (laptop YUY2, EMEET MJPG, 1280x720 by default; see configs/demo_cameras.local.json).
+    A camera that is not found is replaced by a virtual source that says so on screen."""
+    identify_fn = identify_fn or camera_id.identify
+    cfg_path = args.cam_config or (CONFIG_LOCAL if CONFIG_LOCAL.exists() else None)
+    prof = camera_id.load_profile(cfg_path)
+    print(f"camera profile: {prof['source'] or 'none (built-in defaults)'}", flush=True)
+    sel = identify_fn(args.laptop_index, args.emeet_index)
+    if sel.names is not None:
+        print("Windows cameras: " + (", ".join(sel.names) or "none"), flush=True)
+    for note in sel.notes:
+        print("  " + note, flush=True)
+    for role, idx in (("laptop", sel.laptop), ("emeet", sel.emeet)):
+        was = prof["indices"].get(role)
+        if idx is not None and was is not None and was != idx:
+            print(f"  note: {role} was index {was} when the profile was written, it is index {idx} now (using {idx})",
+                  flush=True)
+    srcs: list[FrameSource] = []
+    for k, (role, nice) in enumerate(ROLE_NAMES):
+        idx = sel.laptop if role == "laptop" else sel.emeet
+        rc = prof["roles"][role]
+        size = tuple(args.size) if tuple(args.size) != (1280, 720) else tuple(rc["size"])
+        if idx is not None:
+            print(f"camera {k + 1} = {nice} -> index {idx}, request {rc['fourcc']} {size[0]}x{size[1]}", flush=True)
+            srcs.append(CameraSource(idx, size, backends_for(rc["backend"]), fourcc=rc["fourcc"], label=f"{nice} #{idx}"))
+        else:
+            print(f"camera {k + 1} = {nice} NOT FOUND -> using a virtual synthetic source in its place", flush=True)
+            v = SceneSource(seed=k, offset=0.5 * k)
+            v = ThreadedSource(v, args.fps) if threaded else v
+            v.label = f"VIRTUAL: {nice} NOT FOUND"
+            srcs.append(v)
+    return srcs
+
+
 def build_sources(args, threaded: bool = True) -> list[FrameSource]:
     """Real cameras first (--cams), then virtual ones (--video, --images, --synthetic), so one real camera plus
     one virtual one works: --cams 0 --video clip.mp4. Virtual sources are wrapped in a thread so they behave like
     cameras (newest frame, NO SIGNAL when they stop). The same clip or folder given twice starts at a different
     point for the second panel."""
+    if getattr(args, "auto_cams", False):
+        return build_auto_sources(args, threaded)
     srcs: list[FrameSource] = [CameraSource(i, args.size) for i in (args.cams or [])]
     virt: list[FrameSource] = []
     vids = args.video or []
@@ -1158,6 +1224,19 @@ def preflight(args) -> int:
     except Exception as e:
         add("output folder writable", "FAIL", str(e), "run from a folder you can write to (demo_out.mp4 is saved there)")
 
+    if getattr(args, "auto_cams", False):
+        sel = camera_id.identify(args.laptop_index, args.emeet_index)
+        add("Windows camera names", "PASS" if sel.names else "WARN", ", ".join(sel.names or []) or "unavailable",
+            "informational only; identification uses the capability probe")
+        add("laptop webcam found", "PASS" if sel.laptop is not None else "WARN",
+            f"index {sel.laptop}" if sel.laptop is not None else "not found (a virtual source will take its place)",
+            "check the built-in camera is enabled and not used by another app")
+        add("EMEET found", "PASS" if sel.emeet is not None else "WARN",
+            f"index {sel.emeet}" if sel.emeet is not None else "not found (a virtual source will take its place)",
+            "plug in the EMEET, close the EMEET software / Teams / Zoom, try a direct USB port")
+        for note in sel.notes:
+            print("        " + note, flush=True)
+        args.cams = [i for i in (sel.laptop, sel.emeet) if i is not None]
     print("probing camera indices 0-5 ...", flush=True)
     found = [(i, ln) for i, ln in list_cams(args.size) if "OPEN" in ln]
     add("cameras found", "PASS" if found else "WARN", ", ".join(f"{i}" for i, _ in found) or "none",
@@ -1212,6 +1291,11 @@ def preflight(args) -> int:
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--cams", type=int, nargs="+", help="camera indices, e.g. --cams 0 1")
+    p.add_argument("--auto-cams", action="store_true", help="find the laptop webcam and the EMEET by capability (survives "
+                   "index swaps), print which is which; a missing camera becomes a labelled virtual source")
+    p.add_argument("--laptop-index", type=int, default=None, help="with --auto-cams: force the laptop webcam index")
+    p.add_argument("--emeet-index", type=int, default=None, help="with --auto-cams: force the EMEET index")
+    p.add_argument("--cam-config", default=None, help="camera settings JSON (default configs/demo_cameras.local.json if present)")
     p.add_argument("--video", action="append", help="video file (repeat for a second panel; the same clip twice "
                                                     "starts the second panel half way in)")
     p.add_argument("--images", action="append", help="folder of still images, e.g. data/frames (repeatable)")
@@ -1243,6 +1327,8 @@ def parse_args(argv=None):
             p.error("--scale must be 'auto' or a number")
         if not 0.2 <= a.scale <= 4.0:
             p.error("--scale must be between 0.2 and 4")
+    if a.auto_cams and a.cams:
+        p.error("use either --auto-cams or --cams, not both")
     if a.fps <= 0 or a.scenario_speed <= 0:
         p.error("--fps and --scenario-speed must be positive")
     return a
