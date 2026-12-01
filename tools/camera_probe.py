@@ -4,6 +4,7 @@
   python tools/camera_probe.py negotiate --cam 0              # 1280x720 / 640x480 / 1920x1080, real FPS over 10 s
   python tools/camera_probe.py negotiate --cam 0 --both 1     # both cameras at once
   python tools/camera_probe.py watch --cam 0 --seconds 5 --label baseline    # brightness / health over time
+  python tools/camera_probe.py sweep --cams 0 1               # exposure dark/bright stand-in, then restores auto
   python tools/camera_probe.py unplug --cams 0 1 --seconds 40 # beeps: unplug at 12 s, replug at 22 s
 
 Uses the demo's own health monitor (shared core) on frames resized to 256x704. No threshold is changed.
@@ -36,7 +37,7 @@ def cam_props(cap) -> dict:
     return dict(width=int(g(cv2.CAP_PROP_FRAME_WIDTH)), height=int(g(cv2.CAP_PROP_FRAME_HEIGHT)), fps=g(cv2.CAP_PROP_FPS),
                 fourcc=fourcc_str(g(cv2.CAP_PROP_FOURCC)), auto_exposure=g(cv2.CAP_PROP_AUTO_EXPOSURE),
                 exposure=g(cv2.CAP_PROP_EXPOSURE), autofocus=g(cv2.CAP_PROP_AUTOFOCUS), focus=g(cv2.CAP_PROP_FOCUS),
-                brightness=g(cv2.CAP_PROP_BRIGHTNESS), gain=g(cv2.CAP_PROP_GAIN), backend=cap.getBackendName())
+                brightness=g(cv2.CAP_PROP_BRIGHTNESS), gain=g(cv2.CAP_PROP_GAIN), gamma=g(cv2.CAP_PROP_GAMMA), contrast=g(cv2.CAP_PROP_CONTRAST), backend=cap.getBackendName())
 
 
 def stats(img) -> dict:
@@ -200,6 +201,81 @@ def watch(a):
     return 0
 
 
+PROPS = {"exposure": cv2.CAP_PROP_EXPOSURE, "brightness": cv2.CAP_PROP_BRIGHTNESS, "gamma": cv2.CAP_PROP_GAMMA}
+
+
+def settle_read(cap, secs=1.5):
+    """Let auto-exposure / the driver settle, then return the newest frame."""
+    t0, fr = time.perf_counter(), None
+    while time.perf_counter() - t0 < secs:
+        ok, f = cap.read()
+        if ok and f is not None and f.size:
+            fr = f
+    return fr
+
+
+def sweep(a):
+    """Software stand-in for the physical tests: drive each camera's real exposure property dark and bright, report the
+    monitor's verdict at each step, then restore auto-exposure and the recorded original values."""
+    SNAP.mkdir(parents=True, exist_ok=True)
+    cfg_off, cfg_on = ld.load_cfgs()
+    caps = {i: open_cap(i, a.backend) for i in a.cams}
+    if any(c is None for c in caps.values()):
+        print("cannot open", [i for i, c in caps.items() if c is None])
+        return 1
+    for c in caps.values():
+        settle_read(c, 1.0)
+    orig = {i: cam_props(c) for i, c in caps.items()}
+    for i, o in orig.items():
+        print(f"ORIGINAL cam {i}: " + ", ".join(f"{k}={o[k]}" for k in ("auto_exposure", "exposure", "brightness", "gain", "gamma", "contrast", "autofocus", "focus")), flush=True)
+    rows = []
+
+    def step(label, exp):
+        res = {}
+        for i, c in caps.items():
+            if a.prop == "exposure":
+                c.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)        # manual exposure
+            c.set(PROPS[a.prop], exp)
+        for i, c in caps.items():
+            fr = settle_read(c, a.settle)
+            proc = ld.to_model_input(fr)
+            hs = {"off": ld.health.camera_health(proc, cfg_off), "on": ld.health.camera_health(proc, cfg_on)}
+            res[i] = (fr, proc, hs, stats(proc))
+        for mode, cfg in (("off", cfg_off), ("on", cfg_on)):
+            scores = [res[i][2][mode].score for i in a.cams]
+            trust, untr = ld.health.scene_trust(scores, 1.0, cfg)
+            for i in a.cams:
+                h = res[i][2][mode]
+                st = res[i][3]
+                rows.append(dict(step=label, prop=a.prop, value=exp, fixes=mode, cam=i, brightness=st["mean"], saturated_pct=st["saturated_pct"],
+                                 health=round(h.score, 3), flags="|".join(h.flags), scene_trust=round(trust, 3), untrusted=int(untr)))
+                print(f"{label:9s} {a.prop}={exp:6.1f} fixes {mode:3s} cam {i}: brightness {st['mean']:6.1f} sat {st['saturated_pct']:5.2f}% "
+                      f"health {h.score:.3f} rules [{','.join(h.flags)}] scene trust {trust:.3f} {'UNTRUSTED' if untr else 'trusted'}", flush=True)
+        for i in a.cams:
+            cv2.imwrite(str(SNAP / f"sweep_{label}_cam{i}.jpg"), res[i][0], [cv2.IMWRITE_JPEG_QUALITY, 85])
+
+    try:
+        for e in a.dark:
+            step(f"dark{e:g}", e)
+        for e in a.bright:
+            step(f"bright{e:g}", e)
+    finally:
+        for i, c in caps.items():
+            c.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75)            # back to automatic
+            if a.prop != "exposure":
+                c.set(PROPS[a.prop], orig[i][a.prop])          # brightness / gamma back to the recorded value
+        time.sleep(0.5)
+        for i, c in caps.items():
+            settle_read(c, 3.0)
+            print(f"RESTORED cam {i}: " + ", ".join(f"{k}={v}" for k, v in cam_props(c).items() if k in ("auto_exposure", "exposure", "brightness", "gain", "gamma", "contrast")), flush=True)
+            c.release()
+    with open(SNAP / f"sweep_{a.prop}_{'_'.join(map(str, a.cams))}.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    return 0
+
+
 def unplug(a):
     """Run the demo loop headless on real cameras and log signal state; beeps tell you when to unplug / replug."""
     import winsound
@@ -247,6 +323,13 @@ def main():
     w.add_argument("--backend", default="DSHOW", choices=list(BACKENDS))
     w.add_argument("--fixes", action="store_true")
     w.add_argument("--cues", type=float, nargs="*", default=[], help="beep at these seconds (long beep, then 2 short)")
+    sw = sub.add_parser("sweep", help="drive exposure dark / bright on real cameras, report verdicts, then restore")
+    sw.add_argument("--cams", type=int, nargs="+", required=True)
+    sw.add_argument("--backend", default="DSHOW", choices=list(BACKENDS))
+    sw.add_argument("--prop", default="exposure", choices=list(PROPS), help="which property to drive")
+    sw.add_argument("--dark", type=float, nargs="*", default=[-3, -5, -6, -7, -8, -9, -10, -11])
+    sw.add_argument("--bright", type=float, nargs="*", default=[0, -1, -2])
+    sw.add_argument("--settle", type=float, default=1.5)
     u = sub.add_parser("unplug")
     u.add_argument("--cams", type=int, nargs="+", required=True)
     u.add_argument("--seconds", type=float, default=40)
@@ -254,7 +337,7 @@ def main():
     u.add_argument("--replug-at", type=float, default=22)
     a = p.parse_args()
     cv2.setLogLevel(0)
-    return {"discover": discover, "negotiate": negotiate, "watch": watch, "unplug": unplug}[a.cmd](a) or 0
+    return {"discover": discover, "negotiate": negotiate, "watch": watch, "sweep": sweep, "unplug": unplug}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":
