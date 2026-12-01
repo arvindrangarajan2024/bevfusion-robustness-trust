@@ -83,6 +83,20 @@ Commit the CSVs and figures to `results/`. The per-frame `.pkl` dumps stay on HP
 fused checkpoint with every LiDAR input zeroed. Image corruptions and attacks cannot reach "lidar", so it is
 run clean once and shown as a flat reference.
 
+## Demo
+
+Live demo: webcam and a USB camera -> fault injector -> trust monitor -> overlay and mp4 recorder. Plain Python
+and OpenCV on CPU (Windows-friendly); it uses the same `corruptions.py` and `health.py` as the offline tools, on
+256x704 frames. Thresholds are uncalibrated.
+
+```
+scriptsun_demo.bat          # or: powershell -ExecutionPolicy Bypass -File scriptsun_demo.ps1
+python tools/live_demo.py --selftest    # headless check, no camera needed
+```
+
+Keys, camera notes, the pre-demo checklist and a 90-second script are in [docs/DEMO.md](docs/DEMO.md). An optional,
+untested ROS 2 route is in [docs/DEMO_ROS2.md](docs/DEMO_ROS2.md).
+
 ## ROS 2 live pipeline (optional, for the demo)
 
 The ROS 2 packages below are for the live demo only. They have not been run yet, and
